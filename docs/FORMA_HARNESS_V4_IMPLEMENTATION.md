@@ -977,3 +977,21 @@ Provider implementation references checked 2026-10-23:
 - https://openrouter.ai/docs/api_reference/errors-and-debugging
 - https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
 - https://vercel.com/docs/cron-jobs/manage-cron-jobs
+
+### 2026-11-30 access recheck
+
+The expected worktree was clean on `codex/cad-observation-budget-20261022` at
+`ab0ae94`. The private Forma credential directory was absent and the Vercel
+CLI was not installed in this environment; Codex usage details were also
+unavailable. No authenticated live-job or saved-run read was possible, so the
+previous paused/blocked run observations remain historical and are not asserted
+as current. No run was resumed or duplicated, and no production/default setting
+was changed.
+
+Next: restore private evaluation access and Vercel authentication; verify the
+isolated preview database identity and both preserved saved-run states before
+dispatch; qualify recovery with a real provider and tool actions; then resume
+each preserved run once at a safe boundary and verify the pump STEP states,
+notebook/chains/inventory and the 60-unique-part agentic artifacts. Keep v4 off
+the public default and TheGrid benchmark-restricted until the full corpus and
+acceptance gates pass.
