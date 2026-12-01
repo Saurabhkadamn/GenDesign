@@ -995,3 +995,8 @@ each preserved run once at a safe boundary and verify the pump STEP states,
 notebook/chains/inventory and the 60-unique-part agentic artifacts. Keep v4 off
 the public default and TheGrid benchmark-restricted until the full corpus and
 acceptance gates pass.
+
+On 2026-12-01 12:21 UTC, the isolated preview `/api/health` endpoint returned
+HTTP 200. This confirms endpoint health only; it does not identify the preview
+database or refresh saved-run state. The private credentials and Vercel CLI
+remain unavailable, so the next steps above are unchanged.
