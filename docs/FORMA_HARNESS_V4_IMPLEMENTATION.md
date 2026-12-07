@@ -1000,3 +1000,11 @@ On 2026-12-01 12:21 UTC, the isolated preview `/api/health` endpoint returned
 HTTP 200. This confirms endpoint health only; it does not identify the preview
 database or refresh saved-run state. The private credentials and Vercel CLI
 remain unavailable, so the next steps above are unchanged.
+
+On 2026-12-07 05:12 UTC, the recorded isolated preview deployment returned
+HTTP 410 with `The deployment has been removed` at `/api/health`; the public
+production alias still returned HTTP 200. The removed preview cannot be used to
+verify its database or saved runs. After private access is restored, establish
+a fresh isolated preview with a verified non-production database identity
+before inspecting either saved run or dispatching any work. Production health
+does not qualify or replace the isolated evaluation environment.
