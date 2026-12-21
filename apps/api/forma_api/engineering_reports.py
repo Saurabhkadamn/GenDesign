@@ -78,11 +78,18 @@ def compose_reports(snapshot, state, request, records):
     comparisons = []
     for row in request.comparisons:
         calculation = evidence(row.calculationRecordId)
-        if row.calculationValue is None:
-            predicted, unit = calculation.get("nominal"), calculation.get("unit")
+        result = calculation.get("result", calculation)
+        value_name = row.calculationValue
+        quantities = result.get("results", {})
+        if value_name is None and quantities:
+            if len(quantities) != 1:
+                raise ValueError("Select a named result when a calculation has multiple results")
+            value_name = next(iter(quantities))
+        if value_name is None:
+            predicted, unit = result.get("nominal"), result.get("unit")
         else:
-            result = calculation.get("result", {}).get("results", {}).get(row.calculationValue, {})
-            predicted, unit = result.get("value"), result.get("unit")
+            quantity = quantities.get(value_name, {})
+            predicted, unit = quantity.get("value"), quantity.get("unit")
         measurement = evidence(row.measurementRecordId).get("measurement", {})
         measured = measurement.get("value")
         if measurement.get("identity") != expected or not unit or measurement.get("unit") != unit:
@@ -102,6 +109,7 @@ def compose_reports(snapshot, state, request, records):
         comparisons.append(
             {
                 **row.model_dump(),
+                "calculationValue": value_name,
                 "calculated": predicted,
                 "measured": measured,
                 "unit": unit,
@@ -230,7 +238,9 @@ def compose_reports(snapshot, state, request, records):
                     "withinComparisonTolerance",
                     "configurationId",
                     "calculationRecordId",
+                    "calculationValue",
                     "measurementRecordId",
+                    "toleranceSourceId",
                 ],
                 comparisons,
             ),

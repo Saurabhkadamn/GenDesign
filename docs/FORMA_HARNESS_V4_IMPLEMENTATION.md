@@ -1008,3 +1008,17 @@ verify its database or saved runs. After private access is restored, establish
 a fresh isolated preview with a verified non-production database identity
 before inspecting either saved run or dispatching any work. Production health
 does not qualify or replace the isolated evaluation environment.
+
+### 2026-12-21 report comparison correction
+
+The report composer now reads the value from the recorded calculation result
+when a comparison omits its result name and exactly one result exists. It
+requires a name when there are multiple results. The comparison CSV includes
+the selected result name and tolerance source record ID so the comparison can
+be traced back to its inputs. This change has not been qualified with a hosted
+run. Check single-result and multiple-result comparisons during report export
+qualification. The saved evaluations and deployment are unchanged.
+
+The isolated preview still returns HTTP 410 and private evaluation access is
+unavailable. Resume qualification only after establishing an isolated database
+identity and verifying both preserved runs. The release gates above remain open.
