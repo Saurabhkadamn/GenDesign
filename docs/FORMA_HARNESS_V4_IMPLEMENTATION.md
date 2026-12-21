@@ -1022,3 +1022,13 @@ qualification. The saved evaluations and deployment are unchanged.
 The isolated preview still returns HTTP 410 and private evaluation access is
 unavailable. Resume qualification only after establishing an isolated database
 identity and verifying both preserved runs. The release gates above remain open.
+
+### 2026-12-21 acceptance corpus preparation
+
+The proposed [engineering acceptance corpus](FORMA_ENGINEERING_ACCEPTANCE_CORPUS.md)
+now lists ten cases, numeric variants, expected results, and the comparison
+procedure. It includes the original saved briefs without changing their runs.
+The oracles and variants need independent review before evaluation. No model
+calls were dispatched for this specification. After the two saved runs qualify,
+review the oracles, freeze the model and harness settings, and schedule the
+approved evaluation budget. Record the holdout results separately.
