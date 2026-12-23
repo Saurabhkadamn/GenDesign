@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
-import { openDatabase } from '../scripts/local-stack.mjs';
+import { openDatabase } from '../scripts/local/stack.mjs';
 
 let db: PGlite;
 const alice = randomUUID(), bob = randomUUID(), project = randomUUID();

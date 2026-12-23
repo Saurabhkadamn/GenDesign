@@ -1,12 +1,12 @@
 # Operating Forma
 
-The deployment is cloud-only: Python/FastAPI under Vercel Services, Vercel Sandbox for CAD, hosted Supabase for application and LangGraph state, and LangSmith for tracing. Docker is not required. See [CLOUD.md](CLOUD.md) for the current runbook.
+This page is about the hosted version. For your own server see [deploy/onprem](../deploy/onprem/README.md). The hosted version uses Python/FastAPI under Vercel Services, Vercel Sandbox for CAD, hosted Supabase for application and LangGraph state, and LangSmith for tracing. Docker is not required. See [CLOUD.md](CLOUD.md) for the current runbook.
 
 ## Before inviting an engineer
 
 1. Apply the migration to a dedicated Supabase project. Disable public email signup in Auth settings.
-2. Configure the server and publishable environment variables from `apps/web/.env.example`.
-3. Create the administrator with `npm run bootstrap:admin`. The command hides password entry.
+2. Configure the server and publishable environment variables from `apps/api/.env.example` and `apps/web/.env.example`.
+3. Create the administrator with `deploy/onprem/create_admin.py`. It asks for the password and hides it.
 4. Create the pinned runtime snapshot with `npm run runtime:snapshot`. This consumes sandbox resources; run it deliberately.
 5. Configure the snapshot ID and runtime version on the web deployment.
 6. Sign in, enter an OpenRouter model ID and key, run the connection test, and activate the configuration.
@@ -43,13 +43,7 @@ The local build and tests do not establish hosted integration readiness. Verify 
 Vercel snapshot creation and user permissions, Workflow replay behavior, the selected model, network denial, cancellation, and artifact retention
 on the new deployment before enabling tester accounts. No existing inactive Supabase project has been repurposed.
 
-## Local renderer verification
-
-After running the Python fixtures with `--basetemp=test-results/python`, run `node scripts/verify-viewer.mjs`.
-This starts a read-only localhost page on port 3001 with the actual exported assembly GLB and the same renderer used by the app.
-It does not mock an AI run or connect to a user's project. Stop the server when inspection is complete.
-
-`node scripts/verify-viewer.mjs --nemotron` loads the reviewed Nemotron plate's actual GLB if its validation artifacts exist in `test-results/models/reviewed-plate/verified-40`. This option never executes the candidate source.
+## CAD environment
 
 The CAD environment is locked with uv, including platform-specific wheels. The production execution target is Linux in Vercel Sandbox.
 Check the Python process exit code as well as pytest's assertion summary: a native-library shutdown failure must not be reported as a clean pass.

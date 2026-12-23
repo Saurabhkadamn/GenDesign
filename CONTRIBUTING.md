@@ -5,9 +5,21 @@ boundaries. Generated CAD Python stays in the isolated runtime; it must not be
 imported into the API process. Persist requirements and candidate identities
 before treating a model response as a design result.
 
+## Where things go
+
+| Folder | Holds |
+| --- | --- |
+| `apps/web`, `apps/api` | Website and API. The Design Studio is in the `studio` folder of each |
+| `runtimes/python`, `runtimes/native` | CAD engine, simulation and assembly solver |
+| `packages/core` | Generated types shared with the website |
+| `supabase/migrations` | Database changes, in order |
+| `deploy/onprem` | Own-server package |
+| `scripts`, `tests`, `fixtures` | Tools, database tests, sample briefs |
+| `docs` | Guides, decisions, licences, research. No progress logs: use commit messages |
+
 ## Before changing code
 
-- Read the relevant `AGENTS.md` and the module's existing contracts.
+- Read the module's existing contracts.
 - Extend the owning module instead of adding a near duplicate. Preserve the v3
   graph and prompts while existing runs can still resume on v3.
 - Add a migration for database changes. Never edit a migration that may already

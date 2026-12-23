@@ -12,7 +12,7 @@ npm run local
 
 This starts the web app, API, CAD worker and a small local database. Open http://127.0.0.1:3000 and sign in with the
 account in `.forma-local/account.json`. To chat, connect an AI model under Settings, Models. Without one, the tree, clicking,
-rules, simulation, import and export still work. `node scripts/studio-smoke.mjs` checks the whole flow.
+rules, simulation, import and export still work. `node scripts/local/smoke.mjs` checks the whole flow.
 
 ## What it does
 

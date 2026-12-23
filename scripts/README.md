@@ -1,0 +1,15 @@
+# Scripts
+
+| Script | What it does |
+| --- | --- |
+| `generate_contracts.py` | Writes the API description that browser types are generated from (`npm run contracts`) |
+| `local/start.mjs` | Starts everything on one computer (`npm run local`) |
+| `local/stack.mjs` | The small local database, sign-in and file storage used by `start.mjs` and the tests |
+| `local/smoke.mjs` | Checks the whole Studio against a running local app |
+| `release/qualify_runtime_snapshot.py` | Builds and tests the hosted CAD engine image (`npm run runtime:snapshot`) |
+| `release/select_production_model.py` | Tests and activates an AI model on a deployment |
+| `release/verify_application_release.py`, `verify_drawing_release.py` | Check a hosted release from start to end |
+| `release/assembly_release_acceptance.py`, `verify_downloaded_assembly.py` | Build and independently check a 60-part assembly |
+| `release/design_acceptance.py` | Runs the design briefs in `fixtures/` on a deployment |
+
+Scripts in `release/` use the hosted service and can cost money. They need private settings that are not in this repository.

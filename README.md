@@ -38,7 +38,7 @@ The frontend never receives model provider keys, database secrets or sandbox cre
 
 ## Development
 
-The repository is a Vercel Services project: `/api/*` routes to Python and the remaining paths route to Next.js. Local Docker is not required. Local development still needs access to the configured Supabase project and hosted CAD sandbox.
+The repository is a Vercel Services project: `/api/*` routes to Python and the remaining paths route to Next.js. To run everything on your own computer without cloud services, use `npm run local` as described in [the Studio guide](docs/DESIGN_STUDIO.md). More: [documentation](docs/README.md), [scripts](scripts/README.md) and [code standards](CONTRIBUTING.md).
 
 ```sh
 npm ci

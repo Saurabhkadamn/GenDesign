@@ -3,7 +3,7 @@
 Designs, files, simulations and AI requests stay on your network. Nothing is sent to the makers of Forma.
 
 > **Status:** the programs in this package are tested one by one, and the whole flow is tested on Windows without
-> containers (`npm run local`, then `node scripts/studio-smoke.mjs`). **The container files here have not been built or
+> containers (`npm run local`, then `node scripts/local/smoke.mjs`). **The container files here have not been built or
 > run yet.** Do that on a test server before you give this to a customer.
 
 ## What runs
