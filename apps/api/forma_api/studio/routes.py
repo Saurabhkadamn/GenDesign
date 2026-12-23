@@ -1,4 +1,5 @@
 """HTTP routes of the Design Studio."""
+import asyncio
 import re
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
@@ -78,18 +79,20 @@ async def catalog(request: Request, response: Response):
 async def read(project_id: str, request: Request, response: Response):
     project, _ = await enter(project_id, request, response)
     key = project["id"]
-    revision = await service.current(key)
-    history = await db.rest("design_revisions", params={"project_id": f"eq.{key}", "order": "number.desc", "limit": "100",
-                                                        "select": "number,parent_number,author,message,changes,created_at"})
-    messages = await db.rest("design_messages", params={"project_id": f"eq.{key}", "order": "id.desc", "limit": "100"})
-    files = await db.rest("design_files", params={"project_id": f"eq.{key}", "order": "created_at.desc", "limit": "100"})
-    jobs = await db.rest("design_jobs", params={"project_id": f"eq.{key}", "order": "created_at.desc", "limit": "30",
-                                                "select": "id,kind,status,progress,base_number,request,result,created_at,updated_at"})
+    mine = {"project_id": f"eq.{key}"}
+    revision, history, messages, files, jobs = await asyncio.gather(
+        service.current(key),
+        db.rest("design_revisions", params={**mine, "order": "number.desc", "limit": "100",
+                                            "select": "number,parent_number,author,message,changes,created_at"}),
+        db.rest("design_messages", params={**mine, "order": "id.desc", "limit": "100"}),
+        db.rest("design_files", params={**mine, "order": "created_at.desc", "limit": "100"}),
+        db.rest("design_jobs", params={**mine, "order": "created_at.desc", "limit": "30",
+                                       "select": "id,kind,status,progress,base_number,request,result,created_at,updated_at"}))
     for stale in [j for j in jobs if j["status"] in ("queued", "running") and service.abandoned(j)]:
         await service.release(stale["id"])
         return await read(project_id, request, response)
-    view = {name: await service.sign(revision["files"][name]) for name in ("preview.glb", "topology.json")
-            if name in revision["files"]}
+    view = await service.links({name: revision["files"][name] for name in ("preview.glb", "topology.json")
+                                if name in revision["files"]})
     return {"project": {"id": key, "name": project["name"]}, "number": revision["number"], "model": revision["model"],
             "report": revision["report"], "changes": revision["changes"], "view": view, "history": history,
             "messages": messages[::-1], "files": files, "active": next((j for j in jobs if j["status"] in ("queued", "running")), None),
@@ -160,8 +163,7 @@ async def job(project_id: str, job_id: str, request: Request, response: Response
     row = await db.one("design_jobs", {"id": f"eq.{repo.identifier(job_id)}", "project_id": f"eq.{project['id']}",
                                        "select": "id,kind,status,progress,base_number,request,result,created_at"})
     files = (row["result"] or {}).get("files") or {}
-    row["links"] = {name: await service.sign(path, None if name in ("preview.glb", "topology.json", "study-view.json") else name)
-                    for name, path in files.items()}
+    row["links"] = await service.links(files)
     return row
 
 

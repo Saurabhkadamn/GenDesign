@@ -5,7 +5,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const OPERATORS = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=', like: 'like' };
@@ -302,6 +302,19 @@ export async function startStack({
         writeFileSync(disk(signed[2]), content);
         return { Key: signed[2] };
       }
+      if (admin && route === 'object/list/cad-private' && request.method === 'POST') {
+        const { prefix, limit = 100, offset = 0 } = json(), folder = disk(prefix);
+        if (!existsSync(folder)) return [];
+        return readdirSync(folder, { withFileTypes: true })
+          .sort((a, b) => (a.name < b.name ? -1 : 1))
+          .slice(offset, offset + limit)
+          .map((item) => ({ name: item.name, id: item.isDirectory() ? null : item.name }));
+      }
+      if (admin && route === 'object/cad-private' && request.method === 'DELETE')
+        return json().prefixes.map((name) => {
+          rmSync(disk(name), { force: true });
+          return { name };
+        });
       const plain = route.match(/^object\/cad-private\/(.+)$/);
       if (plain && admin) {
         if (request.method === 'GET') return { file: disk(plain[1]) };

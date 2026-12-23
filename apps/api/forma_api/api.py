@@ -239,6 +239,10 @@ async def dispatch(path: str, request: Request, response: Response):
         project = await repo.owned_project(project_id, owner)
         if len(parts) == 2 and method == "GET":
             return await repo.workspace(project_id, owner)
+        if len(parts) == 2 and method == "DELETE":
+            if profile.get("is_public_demo"):
+                raise HTTPException(403, "The shared demo account cannot delete projects.")
+            return {"ok": True, "filesRemoved": await repo.delete_project(project_id, owner)}
         if len(parts) == 3 and parts[2] == "chat" and method == "POST":
             if os.getenv("VERCEL") == "1" and not os.getenv("SUPABASE_DATABASE_URL"):
                 raise HTTPException(503, "LangGraph checkpoint storage is not configured. Add the server-only Supabase transaction-pooler URL.")

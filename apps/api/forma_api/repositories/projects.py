@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -8,6 +9,8 @@ from .. import db
 from ..config import settings
 from ..contracts import Snapshot
 from ..tracing import sanitize
+
+log = logging.getLogger("forma.projects")
 
 
 def utcnow() -> str:
@@ -23,6 +26,23 @@ def identifier(value: str) -> str:
 
 async def owned_project(project_id: str, owner_id: str):
     return await db.one("projects", {"id": f"eq.{identifier(project_id)}", "owner_id": f"eq.{owner_id}"})
+
+
+async def delete_project(project_id: str, owner_id: str) -> bool:
+    """Delete a project's records, then its files. Returns False when some files could not be removed."""
+    sandbox = await db.rpc("delete_project", {"p_project": project_id, "p_owner": owner_id})
+    if sandbox:
+        from ..execution import executor
+        try:
+            await executor().destroy(sandbox)
+        except Exception:
+            log.warning("project_sandbox_left")  # it also ends by itself
+    done = await asyncio.gather(db.remove_folder(f"studio/{project_id}"), db.remove_folder(f"{owner_id}/{project_id}"),
+                                return_exceptions=True)
+    left = [item for item in done if isinstance(item, BaseException)]
+    if left:
+        log.warning("project_files_left", extra={"project": project_id})
+    return not left
 
 
 async def owned_run(run_id: str, owner_id: str):

@@ -31,6 +31,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Square,
   X,
   Calculator,
@@ -168,6 +169,8 @@ export function Workspace({
   const [mobilePanel, setMobilePanel] = useState<'preview' | 'chat'>('preview');
   const [projectQuery, setProjectQuery] = useState('');
   const [newName, setNewName] = useState('');
+  const [deleting, setDeleting] = useState<{ id: string; busy: boolean } | null>(null);
+  const [sending, setSending] = useState('');
   const [feedback, setFeedback] = useState('');
   const [notice, setNotice] = useState('');
   const [previewOverride, setPreviewOverride] = useState<string | null>(null);
@@ -374,6 +377,8 @@ export function Workspace({
     if (!configured || submitting || (run && run.status !== 'waiting_input') || !message.trim())
       return;
     setSubmitting(true);
+    setSending(message);
+    setDraft('');
     setError('');
     try {
       let target = project;
@@ -396,13 +401,38 @@ export function Workspace({
           idempotencyKey: requestKey.current.key,
         });
       }
-      setDraft('');
       requestKey.current = null;
       await refresh(target.id);
     } catch (e) {
+      setDraft((now) => now || message);
       setError((e as Error).message);
     } finally {
       setSubmitting(false);
+      setSending('');
+    }
+  }
+  async function deleteProject(id: string) {
+    setDeleting({ id, busy: true });
+    setNotice('');
+    try {
+      const done = await api<{ filesRemoved: boolean }>(`projects/${id}`, { method: 'DELETE' });
+      const rest = projects.filter((p) => p.id !== id);
+      setProjects(rest);
+      setNotice(
+        done.filesRemoved
+          ? 'The project was deleted.'
+          : 'The project was deleted, but some of its files could not be removed.',
+      );
+      if (project?.id === id) {
+        latestProject.current = null;
+        setState(null);
+        setSelected(null);
+        window.history.replaceState(null, '', '/');
+      }
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setDeleting(null);
     }
   }
   async function download(artifact?: DisplayArtifact) {
@@ -1034,7 +1064,7 @@ export function Workspace({
             resize="smooth"
           >
             <ConversationContent className="chat-content">
-              {!state?.messages.length ? (
+              {!state?.messages.length && !sending ? (
                 <div className="chat-welcome">
                   <div className="welcome-spark">
                     <Sparkles size={21} strokeWidth={1.3} />
@@ -1097,7 +1127,7 @@ export function Workspace({
                   </div>
                 </div>
               ) : (
-                state.messages.map((message) => (
+                state?.messages.map((message) => (
                   <div key={message.id} className={`chat-message ${message.role}`}>
                     <div className="message-author">
                       {message.role === 'assistant' ? (
@@ -1120,6 +1150,15 @@ export function Workspace({
                     )}
                   </div>
                 ))
+              )}
+              {sending && (
+                <div className="chat-message user">
+                  <div className="message-author">
+                    <span className="user-dot" />
+                    You
+                  </div>
+                  <p>{sending}</p>
+                </div>
               )}
               {(run?.status === 'queued' || run?.status === 'running' || submitting) && (
                 <div className="run-progress" role="status">
@@ -1457,18 +1496,47 @@ export function Workspace({
                 {projects
                   .filter((p) => p.name.toLowerCase().includes(projectQuery.toLowerCase()))
                   .map((p) => (
-                    <button
-                      className="project-list-row"
-                      key={p.id}
-                      onClick={() => void openProject(p.id)}
-                    >
-                      <FolderOpen size={18} />
-                      <span>
-                        {p.name}
-                        <small>Updated {new Date(p.updated_at).toLocaleDateString()}</small>
-                      </span>
-                      {p.id === project?.id ? <Check size={15} /> : <ChevronRight size={15} />}
-                    </button>
+                    <div className="project-item" key={p.id}>
+                      <button className="project-list-row" onClick={() => void openProject(p.id)}>
+                        <FolderOpen size={18} />
+                        <span>
+                          {p.name}
+                          <small>Updated {new Date(p.updated_at).toLocaleDateString()}</small>
+                        </span>
+                        {p.id === project?.id ? <Check size={15} /> : <ChevronRight size={15} />}
+                      </button>
+                      {!profile?.is_public_demo && (
+                        <IconButton
+                          label={`Delete ${p.name}`}
+                          disabled={Boolean(deleting?.busy)}
+                          onClick={() => setDeleting({ id: p.id, busy: false })}
+                        >
+                          <Trash2 size={15} />
+                        </IconButton>
+                      )}
+                      {deleting?.id === p.id && (
+                        <div className="project-delete" role="alert">
+                          <p>
+                            Delete “{p.name}”? Its designs, chat, versions and files are removed for
+                            good. This cannot be undone.
+                          </p>
+                          <button
+                            className="export-btn"
+                            disabled={deleting.busy}
+                            onClick={() => setDeleting(null)}
+                          >
+                            Keep it
+                          </button>
+                          <button
+                            className="danger-btn"
+                            disabled={deleting.busy}
+                            onClick={() => void deleteProject(p.id)}
+                          >
+                            {deleting.busy ? 'Deleting…' : 'Delete project'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ))}
                 {!projects.length && <p className="muted-copy">Your projects will appear here.</p>}
                 <form

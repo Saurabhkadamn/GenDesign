@@ -46,6 +46,13 @@ async def sign(path, name=None):
     return public_storage(result.get("signedURL") or result.get("signedUrl")) + (f"&download={name}" if name else "")
 
 
+async def links(files):
+    """Short-lived links for {name: path}. Files the page draws itself keep their type; the rest download."""
+    shown = ("preview.glb", "topology.json", "study-view.json")
+    signed = await asyncio.gather(*(sign(path, None if name in shown else name) for name, path in files.items()))
+    return dict(zip(files, signed))
+
+
 def public_storage(url):
     return url if url.startswith("https://") else settings().storage_url + "/storage/v1" + url
 

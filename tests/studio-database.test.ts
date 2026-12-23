@@ -80,3 +80,42 @@ describe('token use', () => {
     await db.exec('reset role');
   });
 });
+
+describe('deleting a project', () => {
+  const remove = (id: string, owner: string) => db.query<{ box: string | null }>('select public.delete_project($1,$2) box', [id, owner]).then((r) => r.rows[0].box);
+  const links = () => db.query<{ t: string; c: string }>(`select c.conrelid::regclass::text t, a.attname c from pg_constraint c join pg_attribute a on a.attrelid=c.conrelid and a.attnum=c.conkey[1]
+    where c.contype='f' and c.confrelid in ('public.projects'::regclass,'public.runs'::regclass)`).then((r) => r.rows);
+  it('removes everything of that project and nothing of another one', async () => {
+    const [gone, kept] = [randomUUID(), randomUUID()], runs = [randomUUID(), randomUUID()], revisions = [randomUUID(), randomUUID()];
+    await db.exec('create table if not exists public.checkpoints(thread_id text); create table if not exists public.checkpoint_blobs(thread_id text); create table if not exists public.checkpoint_writes(thread_id text);');
+    for (const [i, id] of [gone, kept].entries()) {
+      await db.query("insert into public.projects(id,owner_id,name) values($1,$2,'P')", [id, alice]);
+      await db.query("insert into public.runs(id,project_id,owner_id,status,message,idempotency_key) values($1,$2,$3,'succeeded','m',$4)", [runs[i], id, alice, randomUUID()]);
+      await db.query("insert into public.messages(project_id,run_id,role,content) values($1,$2,'user','hello')", [id, runs[i]]);
+      await db.query("insert into public.revisions(id,project_id,run_id,ordinal,summary,manifest) values($1,$2,$3,1,'s','{}')", [revisions[i], id, runs[i]]);
+      await db.query('update public.projects set current_revision_id=$1 where id=$2', [revisions[i], id]);
+      await db.query('update public.runs set base_revision_id=$1 where id=$2', [revisions[i], runs[i]]);
+      await db.query("insert into public.feedback(project_id,revision_id,run_id,owner_id,content) values($1,$2,$3,$4,'c')", [id, revisions[i], runs[i], alice]);
+      await db.query("insert into public.designs(project_id,sandbox) values($1,'box')", [id]);
+      await db.query('insert into public.checkpoints values($1)', [runs[i]]);
+    }
+    await expect(remove(gone, bob)).rejects.toThrow('NOT_FOUND');
+    await db.query("insert into public.design_jobs(project_id,owner_id,kind,status,environment,base_number,request) values($1,$2,'evaluate','running','test',0,'{}')", [gone, alice]);
+    await expect(remove(gone, alice)).rejects.toThrow('PROJECT_BUSY');
+    await db.query("update public.design_jobs set status='done' where project_id=$1", [gone]);
+    expect(await remove(gone, alice)).toBe('box');
+    expect((await db.query('select id from public.projects where id=any($1)', [[gone, kept]])).rows).toEqual([{ id: kept }]);
+    for (const { t, c } of await links())
+      expect((await db.query(`select 1 from ${t} where ${c}::text=any($1)`, [[gone, runs[0]]])).rows, `${t}.${c}`).toEqual([]);
+    expect((await db.query('select * from public.checkpoints')).rows).toEqual([{ thread_id: runs[1] }]);
+    expect((await db.query('select 1 from public.messages where project_id=$1', [kept])).rows.length).toBe(1);
+    await db.exec('set role authenticated');
+    await expect(remove(kept, alice)).rejects.toThrow('permission denied');
+    await db.exec('reset role');
+  });
+  it('covers every table that points to a project or a run', async () => {
+    const text = (await db.query<{ s: string }>("select prosrc s from pg_proc where proname='delete_project'")).rows[0].s;
+    const cascades = (await db.query<{ t: string }>("select conrelid::regclass::text t from pg_constraint where contype='f' and confdeltype='c' and confrelid in ('public.projects'::regclass,'public.runs'::regclass)")).rows.map((r) => r.t);
+    expect((await links()).map((r) => r.t).filter((t) => !cascades.includes(t) && !text.includes(`delete from public.${t} `))).toEqual([]);
+  });
+});

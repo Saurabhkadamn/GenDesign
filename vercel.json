@@ -12,7 +12,8 @@
       "entrypoint": "pyproject.toml",
       "functions": {
         "**/*": {
-          "maxDuration": 300
+          "maxDuration": 300,
+          "regions": ["bom1"]
         }
       }
     }

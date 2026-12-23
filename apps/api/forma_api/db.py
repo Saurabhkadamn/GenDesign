@@ -58,6 +58,7 @@ async def rest(table: str, method="GET", *, params=None, body=None, prefer=None)
             "VALIDATION_REQUIRED": (422, "The CAD validation evidence is incomplete."),
             "ACCOUNT_INACTIVE": (403, "The account is not active for publishing."),
             "PUBLIC_DEMO_DAILY_LIMIT": (429, "The shared demo has used its six design runs for the last 24 hours. Please try again later."),
+            "PROJECT_BUSY": (409, "This project is still working. Stop the current step, then delete it."),
             "STUDIO_BUSY": (409, "This design is busy. Wait for the current step, or stop it."),
             "NOT_FOUND": (404, "Record not found."),
             "EMERGENCY_STOP": (503, "CAD publication is temporarily stopped by the administrator."),
@@ -150,6 +151,22 @@ async def storage(path: str, method="GET", *, content=None, content_type=None, b
 
 def object_path(path: str) -> str:
     return quote(path, safe="/")
+
+
+async def remove_folder(prefix: str):
+    """Delete every private file below a folder. Storage lists one level at a time."""
+    folders, files = [prefix.strip("/")], []
+    while folders:
+        folder, offset = folders.pop(), 0
+        while True:
+            rows = await storage("object/list/cad-private", "POST", body={"prefix": folder, "limit": 1000, "offset": offset})
+            for row in rows:
+                (files if row.get("id") else folders).append(f"{folder}/{row['name']}")
+            if len(rows) < 1000:
+                break
+            offset += 1000
+    for start in range(0, len(files), 1000):
+        await storage("object/cad-private", "DELETE", body={"prefixes": files[start:start + 1000]})
 
 
 async def storage_bytes(path: str, maximum: int = 40 * 1024 * 1024) -> bytes:
