@@ -249,6 +249,7 @@ def layout_sheet(sheet):
                         "cy": center[1],
                         "radius": curve["radius"] * scale,
                         "dash": curve["hidden"],
+                        "outline": not curve["hidden"],
                     }
                 )
             else:
@@ -257,6 +258,7 @@ def layout_sheet(sheet):
                         "type": "polyline",
                         "points": [mapped(p) for p in curve["points"]],
                         "dash": curve["hidden"],
+                        "outline": not curve["hidden"],
                     }
                 )
         view_label = view["kind"].upper()
@@ -551,7 +553,7 @@ def layout_sheet(sheet):
     if bom:
         bx = width - 85
         by = 20
-        text(bx, by, "ITEM / PART NUMBER / QTY", 2.7)
+        text(bx, by, "ITEM / PART / QTY", 2.7)
         by += 8
         for index, row in enumerate(bom.get("flat", []), 1):
             if by > height - 82:
@@ -565,7 +567,10 @@ def layout_sheet(sheet):
                 sheet["status"] = "unresolved"
                 sheet["releaseEligible"] = False
                 break
-            number = str(row.get("partNumber") or "Unassigned")
+            number = str(row.get("partNumber") or "")
+            if not number:  # no number yet: the name still tells the parts apart
+                number = str(row.get("description") or row["definitionId"])
+                number = number if len(number) <= 23 else number[:22] + "…"
             if len(number) > 23:
                 issue(
                     sheet["id"],
@@ -634,7 +639,7 @@ def layout_sheet(sheet):
         16,
         height - 14,
         "Part "
-        + str(metadata.get("partNumber") or "Unassigned")
+        + str(metadata.get("partNumber") or "number not set")
         + " · Rev "
         + str(metadata.get("revision") or "—"),
         2.7,
@@ -717,7 +722,7 @@ def svg_export(sheet):
     ]
     for p in sheet["primitives"]:
         kind = p["type"]
-        dash = ' stroke-dasharray="2 1"' if p.get("dash") else ""
+        dash = ' stroke-dasharray="2 1"' if p.get("dash") else ' stroke-width="0.5"' if p.get("outline") else ""
         if kind == "text":
             elements.append(
                 f'<text x="{p["x"]}" y="{p["y"]}" font-size="{p["fontSize"]}" font-family="DejaVu Sans,sans-serif" text-anchor="{p["anchor"]}" fill="#1a2522" stroke="none">{escape(p["text"])}</text>'
@@ -788,6 +793,7 @@ def pdf_export(sheet, path):
     document.setLineWidth(0.25)
     for p in sheet["primitives"]:
         document.setDash([2, 1] if p.get("dash") else [])
+        document.setLineWidth(0.5 if p.get("outline") else 0.25)
         if p["type"] == "text":
             document.setFont("FormaDrawing", p["fontSize"])
             {
@@ -832,7 +838,7 @@ def dxf_export(sheet, path):
     for p in sheet["primitives"]:
         if p.get("annotationId") in native_ids:
             continue
-        attr = {"layer": "HIDDEN" if p.get("dash") else "DRAWING"}
+        attr = {"layer": "HIDDEN" if p.get("dash") else "DRAWING", "lineweight": 50 if p.get("outline") else 25}
         if p["type"] == "text":
             entity = model.add_text(
                 p["text"], dxfattribs={"height": p["fontSize"], "layer": "ANNOTATION"}

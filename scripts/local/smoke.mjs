@@ -536,6 +536,48 @@ try {
       job.status === 'done' && study?.limits.length === 1 && Boolean(job.links['study-view.json']),
       `${job.seconds.toFixed(1)} s, ${study ? `${study.results.maxStressMPa?.toFixed(1)} MPa, factor ${study.results.safetyFactor?.toFixed(2)}, ${study.status}, ${JSON.stringify(study.reliable)}` : job.result.message}`,
     );
+
+    const body = state.model.bodies[0].id;
+    const ratio = { name: 'ratio', expression: 'screw_length / screw_diameter' };
+    job = await run('edits', {
+      base: 2,
+      operations: [
+        { op: 'set_body', body: { id: body, partNumber: 'SV-1', revision: 'A' } },
+        { op: 'set_calculation', calculation: { id: 'thread', title: 'Thread', lines: [ratio] } },
+      ],
+      message: 'Part number and a calculation',
+    });
+    state = await read();
+    check(
+      'a calculation uses the parameters',
+      job.status === 'done' && state.report.calculations?.[0].lines[0].value === 5.5,
+      job.result?.message ?? '',
+    );
+    const sheet = (id, componentId) => ({
+      id,
+      componentId,
+      title: id,
+      autoDimensions: false,
+      includeBom: !componentId,
+      views: [
+        { id: 'front', kind: 'front' },
+        { id: 'top', kind: 'top' },
+      ],
+    });
+    job = await run('drawings', {
+      base: state.number,
+      sheets: [sheet('part', body), sheet('whole', null)],
+    });
+    state = await read();
+    const drawn = job.status === 'done' && (await (await fetch(state.view['drawings.json'])).json());
+    check(
+      'drawings are made and can be downloaded',
+      drawn &&
+        drawn.sheets.every((s) => !s.issues.length) &&
+        ['pdf', 'dxf', 'svg'].every((e) => state.view[`drawing-whole.${e}`]) &&
+        drawn.sheets[1].primitives.some((p) => p.text === 'SV-1'),
+      `${job.seconds.toFixed(1)} s ${job.result?.message ?? ''}`,
+    );
   }
   if (only !== 'edit') {
     const base2 = state.number;

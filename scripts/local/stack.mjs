@@ -281,6 +281,15 @@ export async function startStack({
       }
     }
     if (service === 'storage') {
+      if (admin && route === 'object/sign/cad-private' && request.method === 'POST')
+        return json().paths.map((file) => ({
+          path: file,
+          signedURL: `/object/sign/cad-private/${encodeURI(file)}?token=${seal({
+            file,
+            write: false,
+            until: Date.now() + (json().expiresIn ?? 600) * 1e3,
+          })}`,
+        }));
       const signed = route.match(/^object\/(upload\/)?sign\/cad-private\/(.+)$/);
       if (signed && request.method === 'POST') {
         if (!admin) throw fail(401, 'Service key required');

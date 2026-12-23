@@ -12590,17 +12590,6 @@
       "license_file_evidence": null
     },
     {
-      "lock_path": "node_modules/use-stick-to-bottom",
-      "name": "use-stick-to-bottom",
-      "version": "1.1.6",
-      "license": "MIT",
-      "metadata_license": "MIT",
-      "dev": false,
-      "optional": false,
-      "link": false,
-      "license_file_evidence": null
-    },
-    {
       "lock_path": "node_modules/use-sync-external-store",
       "name": "use-sync-external-store",
       "version": "1.6.0",

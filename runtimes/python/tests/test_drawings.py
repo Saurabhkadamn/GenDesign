@@ -174,3 +174,20 @@ def test_hole_diameter_edit_resolves_existing_reference_without_using_face_index
     result=drawings.generate_sheet(model,{'id':'plate'},sheet_spec(autoDimensions=False,
         dimensions=[{'id':'bore','viewId':'top','kind':'diameter','reference':cylinder_ref()}]),{})
     assert not result['issues'] and result['dimensions'][0]['value']==pytest.approx(7,abs=1e-8)
+
+
+def test_visible_lines_win_over_hidden_lines_below_them():
+    view = {"id": "top", "kind": "top"}
+    through = cq.Workplane().box(100, 60, 10).faces(">Z").workplane().hole(8)
+    assert not [c for c in drawings.projected_edges(through.val(), view)["curves"] if c["hidden"]]
+    blind = cq.Workplane().box(100, 60, 10).faces("<Z").workplane().hole(8, 5)
+    hidden = [c for c in drawings.projected_edges(blind.val(), view)["curves"] if c["hidden"]]
+    assert hidden and all(c["radius"] == pytest.approx(4) for c in hidden)
+    # Only the covered part of a line goes away.
+    kept = drawings.without_covered([
+        {"kind": "line", "hidden": False, "points": [[20, 0], [40, 0]]},
+        {"kind": "line", "hidden": False, "points": [[0, 5], [100, 5]]},
+        {"kind": "line", "hidden": True, "points": [[0, 0], [100, 0]]},
+    ])
+    spans = [[p[0] for p in c["points"]] for c in kept if c["hidden"]]
+    assert np.allclose(spans, [[0, 20], [40, 100]])

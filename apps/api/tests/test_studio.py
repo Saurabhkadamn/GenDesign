@@ -277,3 +277,92 @@ async def test_a_stopped_worker_is_reported_but_waking_up_is_not(folder, monkeyp
     monkeypatch.setattr(local_execution, "SECOND_LOOK", -1)
     with pytest.raises(ExecutionFailure, match="No CAD worker"):
         ex.worker_seen()
+
+
+SHEET = {"id": "part", "componentId": "box", "title": "Box", "dimensions": [
+    {"id": "d1", "viewId": "top", "kind": "distance", "axis": "X", "reference": {"kind": "plane", "part": "box", "ref": {"normal": "+X"}},
+     "secondReference": {"kind": "plane", "part": "box", "ref": {"normal": "-X"}}}]}
+
+
+def test_drawings_calculations_and_part_numbers_are_part_of_the_design():
+    line = {"name": "stress", "expression": "5000/50", "unit": "MPa"}
+    model = rules.apply(rules.empty(), [add(BOX), {"op": "set_drawing", "drawing": SHEET},
+                                        {"op": "set_calculation", "calculation": {"id": "bolt", "title": "Bolt", "lines": [line]}},
+                                        {"op": "set_body", "body": {"id": "box", "partNumber": "SV-1", "revision": "A"}}])
+    assert model["drawings"][0]["paper"] == "A3" and len(model["drawings"][0]["views"]) == 4
+    assert rules.check(json.loads(json.dumps(model)))["drawings"] == model["drawings"]
+    assert rules.apply(model, [{"op": "remove_drawing", "id": "part"}, {"op": "remove_calculation", "id": "bolt"}])["drawings"] == []
+    for operation, words in [({"op": "set_drawing", "drawing": {"id": "x", "views": [{"id": "a", "kind": "side"}]}}, "Drawing 'x'"),
+                             ({"op": "set_drawing", "drawing": {**SHEET, "dimensions": [{**SHEET["dimensions"][0], "viewId": "no"}]}}, "unknown drawing view"),
+                             ({"op": "set_calculation", "calculation": {"id": "c", "lines": []}}, "between 1 and 100 lines"),
+                             ({"op": "set_calculation", "calculation": {"id": "c", "lines": [line, line]}}, "same name twice"),
+                             ({"op": "set_body", "body": {"id": "box", "partNumber": 5}}, "must be text")]:
+        with pytest.raises(rules.EditError, match=words):
+            rules.apply(model, [operation])
+
+
+async def test_updating_drawings_saves_them_with_a_new_version(monkeypatch):
+    fake = Studio(monkeypatch, [], [{"status": "done", "sheets": [{"id": "part", "issues": []}], "files": []}])
+    base = {"number": 3, "model": rules.apply(rules.empty(), [add(BOX)]), "report": {"ok": True}, "changes": None,
+            "files": {"preview.glb": "a", "topology.json": "b", "drawing-old.pdf": "c"}}
+
+    async def current(project, number=None):
+        return base
+
+    async def keep(job, result, read):
+        return {"drawings.json": "n"}
+    monkeypatch.setattr(service, "current", current)
+    monkeypatch.setattr(service, "keep", keep)
+    fake.job.update(kind="draw", base_number=3, request={"sheets": [SHEET], "name": "Rig"})
+    assert await service.advance("j", "w") == "done"
+    saved = fake.finished["p_revision"]
+    assert saved["files"] == {"preview.glb": "a", "topology.json": "b", "drawings.json": "n"} and saved["report"] == base["report"]
+    assert saved["model"]["drawings"][0]["id"] == "part" and fake.requests[0]["action"] == "draw" and fake.requests[0]["name"] == "Rig"
+
+
+async def test_the_model_can_make_drawings(monkeypatch):
+    fake = Studio(monkeypatch, [[("edit_design", {"operations": [add(BOX), {"op": "set_drawing", "drawing": SHEET}]})], [("make_drawings", {})],
+                                [("finish", {"message": "Box with a drawing."})]],
+                  [report(), {"status": "done", "sheets": [{"id": "part", "issues": [], "dimensions": ["top distance: 10"]}], "files": []}])
+    names = iter(({"preview.glb": "1"}, {"drawings.json": "2"}))
+
+    async def keep(job, result, read):
+        return next(names)
+    monkeypatch.setattr(service, "keep", keep)
+    while await service.advance("j", "w") != "done":
+        pass
+    assert fake.finished["p_revision"]["files"] == {"preview.glb": "1", "drawings.json": "2"}
+    assert "top distance: 10" in json.dumps(fake.messages)
+
+
+async def test_a_long_text_brief_is_read_in_parts(monkeypatch):
+    words = "Größe 50 mm\n" * 2000
+    row = {"id": "f", "stored_name": "x.txt", "name": "brief.txt", "bytes": 1, "summary": {"kind": "text"}}
+
+    async def one(table, query, required=True):
+        return row
+
+    async def content(path):
+        return words.encode("cp1252")
+    monkeypatch.setattr(db, "one", one)
+    monkeypatch.setattr(db, "storage_bytes", content)
+    got, start = "", 0
+    while start is not None:
+        part = await agent.upload({"project_id": "p"}, {}, {"file": "x.txt", "from": start})
+        assert len(json.dumps(part, ensure_ascii=False)) < 24000
+        got, start = got + part["text"], part.get("continueFrom")
+    assert got == words
+    with pytest.raises(rules.EditError, match="not plain text"):
+        service.readable(b"PK\0\0")
+
+
+async def test_links_are_asked_for_in_one_call(monkeypatch):
+    calls = []
+
+    async def storage(path, method="GET", body=None):
+        calls.append(path)
+        return [{"path": p, "signedURL": f"https://s/{p}?token=1"} for p in reversed(body["paths"])]
+    monkeypatch.setattr(db, "storage", storage)
+    assert await service.links({"drawings.json": "a", "drawing-x.pdf": "b"}) == {
+        "drawings.json": "https://s/a?token=1", "drawing-x.pdf": "https://s/b?token=1&download=drawing-x.pdf"}
+    assert await service.links({}) == {} and len(calls) == 1

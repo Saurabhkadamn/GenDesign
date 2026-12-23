@@ -9,13 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db, repository as repo
 from ..brand import PRODUCT
+from ..providers.openrouter import select_config
 from ..security import require_profile, same_origin
 from . import model as rules, service
 
 router = APIRouter(prefix="/api/studio")
 FORMATS = ("step", "step242", "iges", "brep", "stl", "3mf", "obj", "glb", "flat_dxf", "views_dxf")
 OPENS = (".step", ".stp", ".iges", ".igs", ".brep", ".stl", ".obj", ".ply", ".off", ".3mf", ".glb", ".dxf", ".pdf",
-         ".png", ".jpg", ".jpeg", ".webp")
+         ".png", ".jpg", ".jpeg", ".webp", *service.TEXT_FILES)
 MAX_UPLOAD = 40 * 1024 * 1024
 
 
@@ -45,6 +46,11 @@ class Simulate(Body):
 class Export(Body):
     base: int = Field(ge=0)
     formats: list[Literal[FORMATS]] = Field(min_length=1, max_length=len(FORMATS))
+
+
+class Draw(Body):
+    base: int = Field(ge=1)
+    sheets: list[dict[str, Any]] = Field(min_length=1, max_length=rules.MAX_SHEETS)
 
 
 class Upload(Body):
@@ -80,22 +86,22 @@ async def read(project_id: str, request: Request, response: Response):
     project, _ = await enter(project_id, request, response)
     key = project["id"]
     mine = {"project_id": f"eq.{key}"}
-    revision, history, messages, files, jobs = await asyncio.gather(
+    revision, history, messages, files, jobs, models = await asyncio.gather(
         service.current(key),
         db.rest("design_revisions", params={**mine, "order": "number.desc", "limit": "100",
                                             "select": "number,parent_number,author,message,changes,created_at"}),
         db.rest("design_messages", params={**mine, "order": "id.desc", "limit": "100"}),
         db.rest("design_files", params={**mine, "order": "created_at.desc", "limit": "100"}),
         db.rest("design_jobs", params={**mine, "order": "created_at.desc", "limit": "30",
-                                       "select": "id,kind,status,progress,base_number,request,result,created_at,updated_at"}))
+                                       "select": "id,kind,status,progress,base_number,request,result,created_at,updated_at"}),
+        db.rest("model_configs", params={"role": "in.(cad,coordinator)", "select": "role,active,tested_at"}))
     for stale in [j for j in jobs if j["status"] in ("queued", "running") and service.abandoned(j)]:
         await service.release(stale["id"])
         return await read(project_id, request, response)
-    view = await service.links({name: revision["files"][name] for name in ("preview.glb", "topology.json")
-                                if name in revision["files"]})
+    view = await service.links(revision["files"])
     return {"project": {"id": key, "name": project["name"]}, "number": revision["number"], "model": revision["model"],
             "report": revision["report"], "changes": revision["changes"], "view": view, "history": history,
-            "messages": messages[::-1], "files": files, "active": next((j for j in jobs if j["status"] in ("queued", "running")), None),
+            "messages": messages[::-1], "files": files, "aiReady": bool(select_config(models, "cad")), "active": next((j for j in jobs if j["status"] in ("queued", "running")), None),
             "studies": [j for j in jobs if j["kind"] == "simulate" and j["status"] == "done"]}
 
 
@@ -123,6 +129,17 @@ async def chat(project_id: str, data: Chat, request: Request, response: Response
 async def simulate(project_id: str, data: Simulate, request: Request, response: Response):
     project, profile = await enter(project_id, request, response, write=True)
     return {"job": await service.start(project["id"], profile["id"], "simulate", data.model_dump())}
+
+
+@router.post("/{project_id}/drawings", status_code=202)
+async def drawings(project_id: str, data: Draw, request: Request, response: Response):
+    project, profile = await enter(project_id, request, response, write=True)
+    revision = await service.current(project["id"])
+    try:
+        rules.check({**rules.empty(), **revision["model"], "drawings": data.sheets})
+    except rules.EditError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"job": await service.start(project["id"], profile["id"], "draw", {**data.model_dump(), "name": project["name"]})}
 
 
 @router.post("/{project_id}/exports", status_code=202)

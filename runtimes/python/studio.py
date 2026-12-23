@@ -24,7 +24,7 @@ from topology import ReferenceError_, describe  # noqa: E402
 
 PALETTE = ("#9fb3c8", "#c8a27c", "#a9b88f", "#b79ac2", "#c98b8b", "#8fb8b0", "#c9b973", "#97a0ad")
 VIEW = 2  # raise when the saved view data changes
-ACTIONS = ("evaluate", "export", "inspect_file", "simulate")
+ACTIONS = ("evaluate", "export", "inspect_file", "simulate", "draw")
 
 
 def rebuild(model, root, cache):
@@ -107,8 +107,8 @@ def interference(items, allowed=(), seconds=40):
     return {"status": "failed" if bad else "passed", "clashes": clashes, "pairsTested": tested}
 
 
-def run_checks(engine, items, facts):
-    """Engineering rules written as formulas over the finished geometry."""
+def measuring(engine, items, facts):
+    """What rules and calculations can ask about the finished geometry."""
     table = {i["id"]: i for i in items}
 
     def body(name):
@@ -145,6 +145,37 @@ def run_checks(engine, items, facts):
     functions = {name: cache(function) for name, function in functions.items()}  # a gap can take seconds to measure
     for function in functions.values():
         function.takes_names = True
+    return functions
+
+
+def run_calculations(engine, functions):
+    """Engineering calculations, line by line. They run again after every change, so they are never out of date."""
+    done, results = {}, []
+    for item in engine.model.get("calculations", []):
+        known, lines = {}, []
+        for line in item.get("lines", []):
+            row = {k: line.get(k) or "" for k in ("name", "expression", "unit", "note")}
+            try:
+                if line["name"] in engine.values or not formulas.NAME.match(line["name"]) or line["name"] in formulas.RESERVED:
+                    raise formulas.FormulaError(f"'{line['name']}' is already in use or cannot be a name. Choose another.")
+                row["value"] = known[line["name"]] = float(formulas.evaluate(line["expression"], {**engine.values, **known}, functions))
+            except Exception as exc:
+                row["message"] = str(exc)[:300]
+            lines.append(row)
+        done[item["id"]] = known
+        results.append({"id": item["id"], "title": item.get("title") or item["id"], "note": item.get("note") or "",
+                        "ok": all("value" in row for row in lines), "lines": lines})
+
+    def calc(calculation, line):
+        if line not in done.get(calculation, {}):
+            raise formulas.FormulaError(f"There is no calculation result '{line}' in '{calculation}'.")
+        return done[calculation][line]
+    calc.takes_names = True
+    return results, {**functions, "calc": calc}
+
+
+def run_checks(engine, functions):
+    """Engineering rules written as formulas over the finished geometry."""
     checks = []
     for check in engine.model.get("checks", []):
         entry = {"id": check["id"], "name": check.get("name") or check["id"], "expression": check["expression"],
@@ -167,9 +198,10 @@ def summary(engine):
     facts = body_facts(engine)
     items = placed(engine)
     problems = [r for r in engine.report if r["status"] == "error"]
+    calculations, functions = run_calculations(engine, measuring(engine, items, facts))
     return items, {
         "ok": not problems and bool(engine.bodies), "parameters": engine.values, "features": engine.report,
-        "bodies": facts, "checks": run_checks(engine, items, facts),
+        "bodies": facts, "calculations": calculations, "checks": run_checks(engine, functions),
         "interference": interference(items, engine.model.get("allowedOverlaps", [])),
         "instances": [{k: i[k] for k in ("id", "body", "name", "color")} for i in items],
         "bom": bill(items, facts), "flats": engine.flats, "metadata": engine.metadata,
@@ -216,6 +248,13 @@ def compare(before, after):
             lines["checks"].append({"id": cid, "name": (b or a)["name"], "before": a and a["status"],
                                     "after": b and b["status"], "actualBefore": a and a.get("actual"),
                                     "actualAfter": b and b.get("actual"), "limit": (b or a).get("limit")})
+    def results(report):
+        return {(c["id"], row["name"]): (c["title"], row) for c in report.get("calculations", []) for row in c["lines"]}
+    old, new = results(before), results(after)
+    lines["calculations"] = [{"id": key[0], "title": title, "name": key[1], "unit": row["unit"], "after": row.get("value"),
+                              "before": old[key][1].get("value") if key in old else None}
+                             for key, (title, row) in new.items()
+                             if key not in old or old[key][1].get("value") != row.get("value")]
     lines["newClashes"] = [c for c in after["interference"]["clashes"] if not c["allowed"] and not any(
         {c["a"], c["b"]} == {o["a"], o["b"]} for o in before["interference"]["clashes"])]
     lines["newProblems"] = [c for c in lines["checks"] if c["after"] == "failed" and c["before"] != "failed"]
@@ -332,6 +371,9 @@ def execute(root, output):
                 from interop import export
                 result["exports"] = export(items, output, request["formats"], request.get("name", "design"), engine.flats)
                 files = [e["name"] for e in result["exports"]]
+            elif action == "draw":
+                from studio_drawings import draw
+                result["sheets"], files = draw(engine, items, request["model"].get("drawings", []), output, request.get("name", "Design"))
             else:
                 from simulation import run_study
                 result["study"], files = run_study(engine, request["study"], output)

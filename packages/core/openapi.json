@@ -215,6 +215,53 @@
         }
       }
     },
+    "/api/studio/{project_id}/drawings": {
+      "post": {
+        "summary": "Drawings",
+        "operationId": "drawings_api_studio__project_id__drawings_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Draw"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/studio/{project_id}/exports": {
       "post": {
         "summary": "Export",
@@ -1619,6 +1666,32 @@
         ],
         "title": "DraftWorkspace",
         "type": "object"
+      },
+      "Draw": {
+        "properties": {
+          "base": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base"
+          },
+          "sheets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Sheets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base",
+          "sheets"
+        ],
+        "title": "Draw"
       },
       "DrawingReference": {
         "additionalProperties": false,

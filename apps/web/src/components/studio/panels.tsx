@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { ArrowUp, LoaderCircle } from 'lucide-react';
 import { PRODUCT } from '@/lib/brand';
@@ -12,7 +13,7 @@ const WORD: Record<Status, string> = { passed: 'Pass', failed: 'Fail', not_check
 export const Mark = ({ status }: { status: Status }) => <span className={`st-mark ${status}`}>{WORD[status]}</span>;
 
 export function ChangeList({ changes }: { changes: Changes }) {
-  const quiet = !changes.parameters.length && !changes.bodies.length && !changes.checks.length && !changes.features.length;
+  const quiet = !changes.parameters.length && !changes.bodies.length && !changes.checks.length && !changes.features.length && !changes.calculations?.length;
   const name = (n: number | null | undefined) => round(n);
   return (
     <div className="st-changes">
@@ -28,6 +29,7 @@ export function ChangeList({ changes }: { changes: Changes }) {
           {b.massKgAfter != null && `, ${b.massKgBefore != null ? `${name(b.massKgBefore)} → ` : ''}${name(b.massKgAfter)} kg`}</li>)}
         {changes.checks.filter((c) => !changes.newProblems.some((p) => p.id === c.id)).map((c) => <li key={c.id}>{c.name}: {c.after === null ? 'removed' : `${WORD[c.after as Status]}${c.actualAfter !== undefined ? ` (${name(c.actualAfter)})` : ''}`}</li>)}
       </ul>
+      {changes.calculations && changes.calculations.length > 0 && <ul>{changes.calculations.map((c) => <li key={c.id + c.name}>{c.title}, {c.name}: {name(c.before)} → {name(c.after)} {c.unit}</li>)}</ul>}
       {quiet && <p className="st-muted">No measurable change.</p>}
     </div>
   );
@@ -50,6 +52,7 @@ export function ChatPanel({ state, picks, busy, used, working, onSend }: { state
         {state.messages.map((m) => <div key={m.id} className={`st-message ${m.role}`}>{m.role === 'assistant' ? <MessageResponse>{m.content}</MessageResponse> : m.content}</div>)}
         {working && <div className="st-message assistant st-thinking"><LoaderCircle size={14} className="spin" />{working}…</div>}
       </div>
+      {!state.aiReady && <p className="st-note" role="status">The AI chat needs a model first. <Link href="/?settings">Add your key in Settings</Link>. Everything else works without it.</p>}
       {picks.length > 0 && <p className="st-muted">Sent with your message: {picks.map((p) => p.label).join('; ')}</p>}
       <form onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea rows={3} aria-label="Message" value={text} placeholder={state.number ? 'Make the wall 4 mm and keep the screws long enough' : 'What should it do? Give the sizes you know.'}
@@ -93,7 +96,7 @@ export function ChecksPanel({ model, report, busy, onSend }: { model: Model; rep
         <h3>Add a rule that must stay true</h3>
         <label>Name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
         <label>Rule<input required value={form.expression} placeholder="mass() < 2.5" onChange={(e) => setForm({ ...form, expression: e.target.value })} />
-          <small>Use your parameters and volume, area, mass, size_x, gap(a, b), overlap(a, b).</small></label>
+          <small>Use your parameters and volume, area, mass, size_x, gap(a, b), overlap(a, b), calc(calculation, line).</small></label>
         <label>Where it comes from<input value={form.source} placeholder="Customer drawing 12, note 4" onChange={(e) => setForm({ ...form, source: e.target.value })} /></label>
         <button className="primary-btn" disabled={busy}>Add rule</button>
       </form>
@@ -228,11 +231,11 @@ export function FilesPanel({ state, catalog, exports, busy, onUpload, onUse, onE
     <div className="st-stack">
       <section className="st-box">
         <h3>Start from an existing design</h3>
-        <p className="st-muted">3D: STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF, GLB. 2D: DXF, PDF, pictures. From SOLIDWORKS, CATIA, Inventor or NX, save as STEP first.</p>
+        <p className="st-muted">3D: STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF, GLB. 2D: DXF, PDF, pictures. Written brief: TXT, MD. From SOLIDWORKS, CATIA, Inventor or NX, save as STEP first.</p>
         <input ref={input} type="file" hidden accept={catalog.opens.join(',')} onChange={(e) => { const file = e.target.files?.[0]; if (file) onUpload(file); e.target.value = ''; }} />
         <button className="primary-btn" disabled={busy} onClick={() => input.current?.click()}>Upload a file</button>
         {state.files.map((f) => (
-          <div key={f.id} className="st-row"><span>{f.name}<br /><small className="st-muted">{!f.summary ? 'Not read yet' : f.summary.usable ? `${f.summary.kind}${Array.isArray(f.summary.solids) ? `, ${f.summary.solids.length} solid${f.summary.solids.length === 1 ? '' : 's'}` : ''}` : String(f.summary.message ?? f.summary.advice ?? 'Nothing usable was found')}</small></span>
+          <div key={f.id} className="st-row"><span>{f.name}<br /><small className="st-muted">{!f.summary ? 'Not read yet' : f.summary.usable ? `${f.summary.kind === 'text' ? 'Text the AI can read' : f.summary.kind}${Array.isArray(f.summary.solids) ? `, ${f.summary.solids.length} solid${f.summary.solids.length === 1 ? '' : 's'}` : ''}` : String(f.summary.message ?? f.summary.advice ?? 'Nothing usable was found')}</small></span>
             {f.summary?.usable === true && ['solid', 'mesh'].includes(String(f.summary.kind)) && <button className="export-btn" disabled={busy} onClick={() => onUse(f.stored_name)}>Add to design</button>}</div>
         ))}
       </section>

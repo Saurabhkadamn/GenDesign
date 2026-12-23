@@ -22,7 +22,7 @@ SOURCES = ["uv.lock", "pyproject.toml", "forma_runtime.py", "requirements_check.
            "geometry_inspection.py", "geometry_queries.py", "control.py", "assembly_state.py", "native_assembly.py",
            "bom.py", "drawings.py", "drawing_export.py", "runtime_identity.py", "feature_catalog.py",
            "feature_engine.py", "topology.py", "formulas.py", "sketch_solver.py", "interop.py", "threemf.py",
-           "studio.py", "simulation.py", "cut_cells.py"]
+           "studio.py", "studio_drawings.py", "simulation.py", "cut_cells.py"]
 CATALOG = "apps/api/forma_api/studio/feature_catalog.json"  # one test compares it with the engine's own list
 JSON_HASH = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
 

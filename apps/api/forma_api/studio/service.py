@@ -11,6 +11,8 @@ import mimetypes
 import os
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from .. import db
 from ..config import settings
 from ..execution import ExecutionFailure, SandboxExpired, executor
@@ -27,6 +29,7 @@ def cad_seconds() -> int:
         wanted = 240
     return min(max(wanted, 60), 7200) if settings().executor == "local" else 240
 TYPES = {"glb": "model/gltf-binary", "json": "application/json", "step": "model/step", "stl": "model/stl", "3mf": "model/3mf"}
+VIEW_FILES, TEXT_FILES = ("preview.glb", "topology.json"), (".txt", ".md")
 _tasks: dict[str, asyncio.Task] = {}
 
 
@@ -38,19 +41,20 @@ async def current(project_id, number=None):
         number = design["current_number"] if design else 0
     if not number:
         return {"number": 0, "model": rules.empty(), "report": None, "files": {}, "changes": None}
-    return await db.one("design_revisions", {"project_id": f"eq.{project_id}", "number": f"eq.{number}"})
-
-
-async def sign(path, name=None):
-    result = await db.storage("object/sign/cad-private/" + db.object_path(path), "POST", body={"expiresIn": 600})
-    return public_storage(result.get("signedURL") or result.get("signedUrl")) + (f"&download={name}" if name else "")
+    row = await db.one("design_revisions", {"project_id": f"eq.{project_id}", "number": f"eq.{number}"})
+    return {**row, "model": {**rules.empty(), **row["model"]}}  # a design saved before a section existed simply has none of it
 
 
 async def links(files):
-    """Short-lived links for {name: path}. Files the page draws itself keep their type; the rest download."""
-    shown = ("preview.glb", "topology.json", "study-view.json")
-    signed = await asyncio.gather(*(sign(path, None if name in shown else name) for name, path in files.items()))
-    return dict(zip(files, signed))
+    """Short-lived links for {name: path}, asked for together. Files the page draws itself keep their type; the rest download."""
+    if not files:
+        return {}
+    shown = ("preview.glb", "topology.json", "study-view.json", "drawings.json")
+    rows = await db.storage("object/sign/cad-private", "POST", body={"expiresIn": 600, "paths": list(files.values())})
+    signed = {row["path"]: row.get("signedURL") for row in rows}
+    if any(not signed.get(path) for path in files.values()):
+        raise HTTPException(503, "Some files of this design could not be opened. Try again.")
+    return {name: public_storage(signed[path]) + ("" if name in shown else f"&download={name}") for name, path in files.items()}
 
 
 def public_storage(url):
@@ -283,8 +287,45 @@ async def export(job):
     return {"status": "done", "result": {"exports": result["exports"], "files": await keep(job, result, read)}}
 
 
+def titled(request, model):
+    return {"action": "draw", "model": model, "name": request.get("name") or "Design"}
+
+
+async def draw(job):
+    """Measure and draw the sheets, and save them with the version they belong to."""
+    base, sheets = await current(job["project_id"], job["base_number"]), job["request"]["sheets"]
+    after = rules.check({**rules.empty(), **base["model"], "drawings": sheets})
+    result, read = await run_cad(job, titled(job["request"], after), rules.files_used(after))
+    if result["status"] != "done":
+        return failed(result["message"])
+    kept = {name: path for name, path in base["files"].items() if name in VIEW_FILES}
+    return {"status": "done", "result": {"sheets": result["sheets"]},
+            "revision": {"author": "user", "message": "Updated the drawings", "model": after, "report": base["report"], "changes": None,
+                         "files": {**kept, **await keep(job, result, read)}}}
+
+
+def readable(data):
+    """The words of a text brief, whatever program saved it."""
+    if b"\0" in data[:2000] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise rules.EditError("This file is not plain text.")
+    for encoding in (("utf-16",) if data.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1252")):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise rules.EditError("This file is not plain text.")
+
+
 async def inspect(job):
     row = await db.one("design_files", {"id": f"eq.{job['request']['file']}", "project_id": f"eq.{job['project_id']}"})
+    if row["stored_name"].endswith(TEXT_FILES):
+        try:
+            text = readable(await db.storage_bytes(file_path(job["project_id"], row["stored_name"])))
+            summary = {"kind": "text", "usable": bool(text.strip()), "characters": len(text)}
+        except rules.EditError as exc:
+            summary = {"usable": False, "message": str(exc)}
+        await db.update("design_files", {"summary": summary}, id=row["id"])
+        return {"status": "done", "result": {"file": row["id"], "summary": summary}}
     result, _ = await run_cad(job, {"action": "inspect_file", "file": row["stored_name"]}, [row["stored_name"]])
     if result["status"] != "done":
         await db.update("design_files", {"summary": {"usable": False, "message": result["message"]}}, id=row["id"])
@@ -295,4 +336,4 @@ async def inspect(job):
 
 
 STEPS = {"evaluate": lambda job: change(job, True), "preview": lambda job: change(job, False), "simulate": simulate,
-         "export": export, "inspect": inspect}
+         "export": export, "inspect": inspect, "draw": draw}

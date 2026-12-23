@@ -111,6 +111,10 @@ def feature_inventory(shape):
 
 
 def resolve_reference(features, reference):
+    if reference.get("problem"):
+        raise ValueError(reference["problem"])
+    if reference.get("featureId"):  # the exact face is already known
+        return next(f for f in features if f["id"] == reference["featureId"])
     direction = unit(reference["direction"])
     origin = np.array(reference["origin"], dtype=float)
     tolerance = reference.get("toleranceMm", 0.001)
@@ -244,6 +248,57 @@ def section_hatching(model, spec):
     return lines
 
 
+def without_covered(curves):
+    """Visible lines win: hidden lines are left out where a visible line already runs."""
+    visible = [np.array(c["points"]) for c in curves if not c["hidden"]]
+    if not visible:
+        return curves
+    a = np.concatenate([p[:-1] for p in visible])
+    b = np.concatenate([p[1:] for p in visible])
+    along = b - a
+    length = np.linalg.norm(along, axis=1)
+    keep = length > 1e-9
+    a, along, length = a[keep], along[keep], length[keep]
+    unit = along / length[:, None]
+    result = []
+    for curve in curves:
+        if not curve["hidden"]:
+            result.append(curve)
+            continue
+        points = np.array(curve["points"])
+        if curve["kind"] != "line":
+            probes = np.concatenate([points, (points[:-1] + points[1:]) / 2])
+            if all(
+                np.min(np.linalg.norm(p - a - unit * np.clip(np.sum((p - a) * unit, axis=1), 0, length)[:, None], axis=1))
+                < 2 * CURVE_DEFLECTION_MM
+                for p in probes
+            ):
+                continue
+            result.append(curve)
+            continue
+        start, size = points[0], float(np.linalg.norm(points[-1] - points[0]))
+        if size < 1e-9:
+            continue
+        direction = (points[-1] - start) / size
+        normal = np.array([-direction[1], direction[0]])
+        first, last = (a - start), (a + along - start)
+        same = (np.abs(first @ normal) < 1e-5) & (np.abs(last @ normal) < 1e-5)
+        spans = sorted((min(s, e), max(s, e)) for s, e in zip(first[same] @ direction, last[same] @ direction))
+        at, free = 0.0, []
+        for low, high in [*spans, (size, size)]:
+            if low - at > 1e-5:
+                free.append((at, min(low, size)))
+            at = max(at, high)
+            if at >= size:
+                break
+        if free == [(0.0, size)]:
+            result.append(curve)
+            continue
+        for low, high in free:
+            result.append({**curve, "points": [(start + direction * n).tolist() for n in (low, high)]})
+    return result
+
+
 def projected_edges(shape, spec):
     horizontal, vertical, normal = basis(spec)
     model = clipped_section(shape, spec) if spec["kind"] == "section" else shape
@@ -312,7 +367,7 @@ def projected_edges(shape, spec):
     return {
         "id": spec["id"],
         "kind": spec["kind"],
-        "curves": curves,
+        "curves": without_covered(curves),
         "bounds": [bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax],
         "basis": {
             "horizontal": horizontal.tolist(),

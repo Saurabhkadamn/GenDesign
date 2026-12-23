@@ -1,3 +1,5 @@
+import type { SheetSpec } from './sheets';
+
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type Ref = { [key: string]: Json };
 export type Field = { type: string; label: string; required?: boolean; default?: Json; choices?: string[]; help?: string; target?: 'face' | 'edge'; of?: string[] };
@@ -15,13 +17,16 @@ export type Study = {
   id: string; name?: string; type: 'static' | 'modal' | 'buckling' | 'thermal'; quality?: string; fixtures?: Support[]; loads?: Support[];
   limits?: Record<string, Json>; modes?: number;
 };
+export type Calculation = { id: string; title?: string; note?: string; lines: { name: string; expression: string; unit?: string; note?: string }[] };
 export type Model = {
   parameters: { name: string; value: Json; note?: string }[];
   features: Feature[];
-  bodies: { id: string; name?: string; material?: string; color?: string; properties?: Record<string, Json> }[];
+  bodies: { id: string; name?: string; material?: string; color?: string; properties?: Record<string, Json>; partNumber?: string; revision?: string; description?: string }[];
   instances: { id: string; body: string; name?: string; position?: Json; rotation?: Json }[];
   checks: { id: string; name?: string; expression: string; source?: string }[];
   studies: Study[];
+  drawings: SheetSpec[];
+  calculations: Calculation[];
   allowedOverlaps: [string, string][];
 };
 export type Status = 'passed' | 'failed' | 'not_checked';
@@ -33,6 +38,7 @@ export type Report = {
   features: { id: string; name: string; type: string; status: 'ok' | 'error' | 'suppressed'; message?: string; warnings?: string[] }[];
   bodies: Record<string, { name: string; volumeMm3: number; massKg: number | null; material: string | null; size: number[] }>;
   checks: CheckResult[];
+  calculations?: { id: string; title: string; ok: boolean; lines: { name: string; value?: number; unit: string; message?: string }[] }[];
   interference: { status: Status; clashes: Clash[]; message?: string };
   instances: { id: string; body: string; name: string; color: string }[];
   bom: { body: string; name: string; quantity: number; material: string | null; massEachKg: number | null }[];
@@ -44,6 +50,7 @@ export type Changes = {
   features: { id: string; before: string | null; after: string | null; message?: string }[];
   bodies: { id: string; volumeMm3Before: number | null; volumeMm3After: number | null; massKgBefore: number | null; massKgAfter: number | null; sizeBefore: number[] | null; sizeAfter: number[] | null }[];
   checks: { id: string; name: string; before: string | null; after: string | null; actualBefore?: number; actualAfter?: number; limit?: number }[];
+  calculations?: { id: string; title: string; name: string; unit: string; before: number | null; after: number | null }[];
   newClashes: Clash[];
   newProblems: { id: string; name: string }[];
 };
@@ -64,7 +71,7 @@ export type StudioState = {
   number: number; model: Model; report: Report | null; changes: Changes | null; view: Record<string, string>;
   history: { number: number; parent_number: number; author: 'user' | 'assistant'; message: string; changes: Changes | null; created_at: string }[];
   messages: { id: number; role: 'user' | 'assistant'; content: string }[];
-  files: UploadFile[]; active: Job | null; studies: Job[];
+  files: UploadFile[]; aiReady: boolean; active: Job | null; studies: Job[];
 };
 export type Face = { start: number; count: number; feature: string; kind: string; center: number[]; area: number; hole?: boolean; radius?: number; ref: Ref };
 export type Edge = { points: number[][]; features: string[]; kind: string; length: number; radius?: number; ref: Ref };
@@ -73,6 +80,6 @@ export type Pick = { instance: string; body: string; target: 'face' | 'edge'; in
 export type Operation = { op: string; [key: string]: unknown };
 
 export const round = (value: number | null | undefined, digits = 4) =>
-  value === null || value === undefined ? '–' : Number(value.toPrecision(digits)).toLocaleString('en', { maximumFractionDigits: 6 });
+  value === null || value === undefined ? '–' : Number((Math.abs(value) < 1e-12 ? 0 : value).toPrecision(digits)).toLocaleString('en', { maximumFractionDigits: 6 });
 export const words = (ref: Ref) =>
   Object.entries(ref).filter(([k]) => k !== 'expect').map(([k, v]) => (v === true ? k : `${k} ${Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? round(x) : x)).join(', ') : v}`)).join(' · ');

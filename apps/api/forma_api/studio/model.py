@@ -4,11 +4,16 @@ import re
 from copy import deepcopy
 from pathlib import Path
 
+from pydantic import ValidationError
+
+from .drawings import Sheet
+
 CATALOG = json.loads((Path(__file__).with_name("feature_catalog.json")).read_text(encoding="utf-8"))
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,47}")
-LISTS = ("parameters", "features", "bodies", "instances", "checks", "studies", "allowedOverlaps")
-MAX_BYTES, MAX_FEATURES = 1_000_000, 400
+LISTS = ("parameters", "features", "bodies", "instances", "checks", "studies", "drawings", "calculations", "allowedOverlaps")
+MAX_BYTES, MAX_FEATURES, MAX_SHEETS = 1_000_000, 400, 30
+PART_WORDS = {"partNumber": 64, "revision": 16, "description": 200}
 STUDY_TYPES = ("static", "modal", "buckling", "thermal")
 
 
@@ -37,7 +42,8 @@ def check(model):
     if len(json.dumps(model)) > MAX_BYTES or len(model["features"]) > MAX_FEATURES:
         raise EditError("The design is too large for one model. Split it into several designs.")
     for section, key, pattern in (("parameters", "name", NAME), ("features", "id", ID), ("bodies", "id", ID),
-                                  ("instances", "id", ID), ("checks", "id", ID), ("studies", "id", ID)):
+                                  ("instances", "id", ID), ("checks", "id", ID), ("studies", "id", ID),
+                                  ("drawings", "id", ID), ("calculations", "id", ID)):
         seen = set()
         for row in model[section]:
             value = row.get(key)
@@ -79,6 +85,29 @@ def check(model):
     for row in model["checks"]:
         if not isinstance(row.get("expression"), str) or not 1 <= len(row["expression"]) <= 500:
             raise EditError(f"Check '{row['id']}' needs an expression.")
+    for body in model["bodies"]:
+        for key, longest in PART_WORDS.items():
+            if not isinstance(body.get(key, ""), str) or len(body.get(key, "")) > longest:
+                raise EditError(f"The {key} of '{body['id']}' must be text of at most {longest} characters.")
+    for row in model["calculations"]:
+        lines = row.get("lines")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+            raise EditError(f"Calculation '{row['id']}' needs between 1 and 100 lines.")
+        for line in lines:
+            if not isinstance(line, dict) or not NAME.fullmatch(str(line.get("name"))) or not str(line.get("expression") or "").strip() \
+                    or len(str(line["expression"])) > 500:
+                raise EditError(f"Every line of calculation '{row['id']}' needs a name and an expression.")
+        if len({line["name"] for line in lines}) != len(lines):
+            raise EditError(f"Calculation '{row['id']}' uses the same name twice.")
+    if len(model["drawings"]) > MAX_SHEETS:
+        raise EditError(f"A design can have {MAX_SHEETS} drawing sheets.")
+    for index, row in enumerate(model["drawings"]):
+        try:
+            model["drawings"][index] = Sheet.model_validate(row).model_dump()
+        except ValidationError as exc:
+            problem = exc.errors()[0]
+            where = ".".join(str(x) for x in problem["loc"])
+            raise EditError(f"Drawing '{row['id']}'{f', {where}' if where else ''}: {problem['msg'].removeprefix('Value error, ')}") from None
     return model
 
 
@@ -109,7 +138,8 @@ def place(rows, row, after):
 
 
 SECTIONS = {"body": ("bodies", "id"), "instance": ("instances", "id"), "check": ("checks", "id"),
-            "study": ("studies", "id"), "parameter": ("parameters", "name")}
+            "study": ("studies", "id"), "drawing": ("drawings", "id"), "calculation": ("calculations", "id"),
+            "parameter": ("parameters", "name")}
 
 
 def apply(model, operations):

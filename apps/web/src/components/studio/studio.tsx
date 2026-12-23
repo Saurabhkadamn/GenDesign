@@ -2,20 +2,23 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, ArrowDownToLine, ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { Activity, ArrowDownToLine, ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Settings, Trash2, Undo2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { BrandMark } from '../brand-mark';
 import { ThemeButton } from '../theme-button';
 import { CommandBar, FeatureIcon } from './commands';
+import { CalculationsView, PartsListView } from './documents';
 import { FeatureForm, freshId, read, show } from './feature-form';
 import { ChangeList, ChatPanel, ChecksPanel, FilesPanel, HistoryPanel, Mark, StudyPanel } from './panels';
+import { SheetsView, type SheetSpec } from './sheets';
 import { VIEWS, type ViewName } from './views';
 import { round, type Catalog, type Feature, type Job, type Operation, type Pick, type StudioState } from './types';
 import './studio.css';
 
 const StudioViewer = dynamic(() => import('./viewer').then((m) => m.StudioViewer), { ssr: false, loading: () => <div className="viewer-loading">Opening 3D viewer…</div> });
 const TABS = { chat: 'Chat', checks: 'Checks', study: 'Simulation', files: 'Files', history: 'History' } as const;
-const WORKING: Record<string, string> = { evaluate: 'Rebuilding the design', preview: 'Preparing the preview', simulate: 'Running the simulation', export: 'Making and checking files', inspect: 'Reading the file', chat: 'Thinking' };
+const MAIN = { model: '3D model', drawings: 'Drawings', parts: 'Parts list', calculations: 'Calculations' } as const;
+const WORKING: Record<string, string> = { draw: 'Making the drawings', evaluate: 'Rebuilding the design', preview: 'Preparing the preview', simulate: 'Running the simulation', export: 'Making and checking files', inspect: 'Reading the file', chat: 'Thinking' };
 
 export function Studio({ projectId }: { projectId: string }) {
   const base = `studio/${projectId}`;
@@ -24,6 +27,8 @@ export function Studio({ projectId }: { projectId: string }) {
   const [job, setJob] = useState<Job | null>(null);
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<keyof typeof TABS>('chat');
+  const [main, setMain] = useState<keyof typeof MAIN>('model');
+  const [drafts, setDrafts] = useState<SheetSpec[] | null>(null);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [mode, setMode] = useState<'face' | 'edge'>('face');
   const [editing, setEditing] = useState<{ feature: Feature; isNew: boolean } | null>(null);
@@ -73,9 +78,10 @@ export function Studio({ projectId }: { projectId: string }) {
         if (now.status === 'failed') setNotice(now.result?.message ?? 'The step failed.');
         if (now.status === 'done' && now.kind === 'preview') setPreview((p) => (p ? { ...p, job: now } : p));
         else setPreview(null);
-        if (now.status === 'done' && now.kind === 'simulate') setStudy(now);
+        if (now.status === 'done' && now.kind === 'simulate') { setMain('model'); setStudy(now); }
         if (now.status === 'done' && now.kind === 'export') setExported(now);
-        if (now.status === 'done' && ['evaluate', 'chat'].includes(now.kind)) {
+        if (now.status === 'done' && now.kind === 'draw') setDrafts(null);
+        if (now.status === 'done' && ['evaluate', 'chat', 'draw'].includes(now.kind)) {
           setPicks([]);
           setEditing(null);
           setStudy(null);
@@ -144,12 +150,15 @@ export function Studio({ projectId }: { projectId: string }) {
   const status = (id: string) => (shown?.result?.report ?? report)?.features.find((f) => f.id === id);
   const add = (type: string) => setEditing({ isNew: true, feature: { id: freshId(type, model.features.map((f) => f.id)), type, inputs: {} } });
   const empty = !model.features.length;
+  const go = (view: keyof typeof MAIN) => { setMain(view); setEditing(null); if (view !== 'model') setStudy(null); };
+  const openTab = (key: keyof typeof TABS) => { setTab(key); if (key === 'study') setMain('model'); };  // its faces are chosen in the 3D view
+  const ask = () => { setTab('chat'); setEditing(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.st-chat textarea')?.focus()); };
 
   return (
-    <main className="studio">
+    <main className={`studio ${main === 'model' ? '' : 'wide'}`}>
       <header className="st-top">
         <Link className="brand" href="/" aria-label="Back to projects"><BrandMark /></Link>
-        <strong>{state.project.name}</strong>
+        <strong title={state.project.name}>{state.project.name}</strong>
         <span className="st-muted">{number ? `Version ${number}` : 'Empty design'}</span>
         <button className="subtle-btn" disabled={busy || !number} onClick={() => { setUndone([...undone, number]); void open(parent, false); }}><Undo2 size={15} />Undo</button>
         <button className="subtle-btn" disabled={busy || !undone.length} onClick={() => { const next = undone[undone.length - 1]; setUndone(undone.slice(0, -1)); void open(next, false); }}><Redo2 size={15} />Redo</button>
@@ -161,14 +170,24 @@ export function Studio({ projectId }: { projectId: string }) {
           <span>Clashes <Mark status={report.interference.status} /></span>
           {report.checks.length > 0 && <span>Rules <Mark status={report.checks.some((c) => c.status === 'failed') ? 'failed' : report.checks.some((c) => c.status === 'not_checked') ? 'not_checked' : 'passed'} /></span>}
         </button>}
-        <button className="export-btn" title="Strength, vibration, buckling and heat (FEA)" onClick={() => { setEditing(null); setTab('study'); }}><Activity size={15} />Simulate</button>
+        <button className="export-btn" title="Strength, vibration, buckling and heat (FEA)" onClick={() => { setEditing(null); openTab('study'); }}><Activity size={15} />Simulate</button>
         <button className="export-btn" title="Open a file you have, or make STEP, STL, DXF and other files" onClick={() => { setEditing(null); setTab('files'); }}><ArrowDownToLine size={15} />Import / export</button>
+        <Link className="subtle-btn" href="/?settings" aria-label="Settings" title="Settings and AI model"><Settings size={15} /></Link>
         <ThemeButton />
       </header>
-      <CommandBar catalog={catalog} busy={busy} onAdd={add} />
+      <nav className="st-main" role="tablist" aria-label="Views of the design">{(Object.keys(MAIN) as (keyof typeof MAIN)[]).map((key) => <button key={key} role="tab" aria-selected={main === key} onClick={() => go(key)}>{MAIN[key]}{key === 'drawings' && model.drawings.length > 0 && <small>{model.drawings.length}</small>}{key === 'calculations' && model.calculations.length > 0 && <small>{model.calculations.length}</small>}</button>)}</nav>
+      {main === 'model' && <CommandBar catalog={catalog} busy={busy} onAdd={add} />}
       {notice && <div className="st-notice" role="alert">{notice}<button className="subtle-btn" onClick={() => setNotice('')}>Close</button></div>}
 
-      <aside className="st-left" aria-label="Design">
+      {main !== 'model' && (
+        <section className="st-view st-page" aria-label={MAIN[main]}>
+          {main === 'drawings' && <SheetsView state={state} drafts={drafts} busy={busy} onDrafts={setDrafts} onDraw={(sheets) => { setDrafts(sheets); void run('drawings', { base: number, sheets }, 'draw'); }}
+            onRemoveLast={(id) => { setDrafts(null); if (model.drawings.length) void edit(model.drawings.map((s) => ({ op: 'remove_drawing', id: s.id })), `Removed drawing ${model.drawings.find((s) => s.id === id)?.title ?? id}`); }} />}
+          {main === 'parts' && <PartsListView state={state} busy={busy} onSend={(o, m) => void edit(o, m)} />}
+          {main === 'calculations' && <CalculationsView state={state} busy={busy} onSend={(o, m) => void edit(o, m)} onAsk={ask} />}
+        </section>
+      )}
+      {main === 'model' && <aside className="st-left" aria-label="Design">
         <section>
           <div className="st-row"><h2>Feature tree</h2><small className="st-muted">{model.features.length || ''}</small></div>
           <ol className="st-tree">
@@ -213,16 +232,16 @@ export function Studio({ projectId }: { projectId: string }) {
           })}
           {report && report.instances.length > 0 && <p className="st-muted">{catalog.materialNote}</p>}
         </section>
-      </aside>
+      </aside>}
 
-      <section className="st-view" aria-label="3D view">
+      {main === 'model' && <section className="st-view" aria-label="3D view">
         <StudioViewer view={shown?.links ?? state.view} study={study?.links?.['study-view.json']} onCloseStudy={() => setStudy(null)} version={`${projectId}`} hidden={hidden} picks={shown ? [] : picks} glow={glow} mode={mode} look={look}
           onClear={() => setPicks([])} onPick={(pick, add) => { if (!shown) setPicks((all) => { const rest = all.filter((p) => !(p.instance === pick.instance && p.target === pick.target && p.index === pick.index)); return add ? (rest.length === all.length ? [...all, pick] : rest) : [pick]; }); }} />
         {empty && !shown && (
           <div className="st-start">
             <h2>Start a design</h2>
             <p>Describe it in the chat, pick a command above, or open a file you already have.</p>
-            <div className="st-actions"><button className="primary-btn" onClick={() => { setTab('chat'); setEditing(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.st-chat textarea')?.focus()); }}>Describe it</button><button className="export-btn" onClick={() => { setEditing(null); setTab('files'); }}>Open a file</button></div>
+            <div className="st-actions"><button className="primary-btn" onClick={ask}>Describe it</button><button className="export-btn" onClick={() => { setEditing(null); setTab('files'); }}>Open a file</button></div>
           </div>
         )}
         {!study && !empty && <div className="st-pick" role="group" aria-label="What a click selects">{(['face', 'edge'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'face' ? 'Faces' : 'Edges'}</button>)}</div>}
@@ -238,19 +257,19 @@ export function Studio({ projectId }: { projectId: string }) {
             {shown.result?.report?.features.filter((f) => f.status === 'error').map((f) => <p key={f.id} className="st-alert">{f.name}: {f.message}</p>)}
             <div className="st-actions"><button className="export-btn" onClick={() => setPreview(null)}>Discard</button><button className="primary-btn" disabled={busy} onClick={() => void edit(preview!.operations, preview!.message)}>Apply</button></div></div>
         )}
-      </section>
+      </section>}
 
       <aside className="st-right" aria-label="Tools">
         {editing ? (
           <FeatureForm key={editing.feature.id} initial={editing.feature} isNew={editing.isNew} model={model} catalog={catalog} picks={picks} files={state.files} busy={busy} onSend={edit} onClose={() => setEditing(null)} />
         ) : (
           <>
-            <div className="st-tabs" role="tablist">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((key) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{TABS[key]}</button>)}</div>
+            <div className="st-tabs" role="tablist">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((key) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => openTab(key)}>{TABS[key]}</button>)}</div>
             <div className="st-panel" role="tabpanel">
               {tab === 'chat' && <ChatPanel state={state} picks={picks} busy={busy} used={used} working={job?.kind === 'chat' ? job.progress || 'Thinking' : ''} onSend={(message) => { setState({ ...state, messages: [...state.messages, { id: -1, role: 'user', content: message }] }); void run('chat', { base: number, message, selection: picks.map(({ instance, body, target, feature, ref }) => ({ instance, body, target, feature, ref })) }, 'chat').then((ok) => { if (!ok) void load(); }); }} />}
               {tab === 'checks' && <ChecksPanel model={model} report={report} busy={busy} onSend={edit} />}
               {tab === 'study' && <StudyPanel state={state} picks={picks} busy={busy} onSend={edit} onRun={(id) => void run('simulate', { base: number, study: id }, 'simulate')}
-                onView={(item) => void api<Job>(`${base}/jobs/${item.id}`).then(setStudy, (e: Error) => setNotice(e.message))} />}
+                onView={(item) => void api<Job>(`${base}/jobs/${item.id}`).then((j) => { setMain('model'); setStudy(j); }, (e: Error) => setNotice(e.message))} />}
               {tab === 'files' && <FilesPanel state={state} catalog={catalog} exports={exported} busy={busy} onUpload={(f) => void upload(f)} onExport={(formats) => void run('exports', { base: number, formats }, 'export')}
                 onUse={(file) => void edit([{ op: 'add_feature', feature: { id: freshId('import', model.features.map((f) => f.id)), type: 'import', name: state.files.find((f) => f.stored_name === file)?.name, inputs: { file, operation: 'new' } } }], 'Added an existing design')} />}
               {tab === 'history' && <HistoryPanel state={state} busy={busy} onOpen={(n) => void open(n)} />}

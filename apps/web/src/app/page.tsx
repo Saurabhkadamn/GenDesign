@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { Profile } from '@forma/core';
-import { Workspace } from '@/components/workspace';
+import { Home } from '@/components/home';
 import { AuthForm } from '@/components/auth-form';
 import { api } from '@/lib/api';
 
@@ -18,7 +18,7 @@ export default function Page() {
   }, []);
   if (error) return <main className="auth-page"><div className="auth-card" role="alert"><h1>Connection interrupted.</h1><p>{error}</p><button className="primary-btn" onClick={() => window.location.reload()}>Try again</button></div></main>;
   if (!session) return <main className="auth-page" aria-busy="true"><p role="status">Opening your workspace…</p></main>;
-  if (!session.configured) return <Workspace profile={null} configured={false} />;
+  if (!session.configured) return <Home profile={null} configured={false} />;
   if (!session.profile) return <AuthForm />;
-  return session.profile.must_change_password ? <AuthForm changePassword /> : <Workspace profile={session.profile} configured />;
+  return session.profile.must_change_password ? <AuthForm changePassword /> : <Home profile={session.profile} configured />;
 }

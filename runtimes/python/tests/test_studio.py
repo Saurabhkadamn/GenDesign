@@ -225,3 +225,67 @@ def test_flat_pattern_export(tmp_path, monkeypatch):
     outline = next(iter(ezdxf.readfile(path).modelspace().query("LWPOLYLINE")))
     length = max(p[0] for p in outline.get_points())
     assert length == pytest.approx(35 + 25 + math.pi / 2 * (3 + 0.44 * 2), abs=1e-3)  # K-factor formula
+
+
+def test_calculations_run_line_by_line_and_rules_can_use_them(tmp_path, monkeypatch):
+    model = machine()
+    model["calculations"] = [{"id": "bolt", "title": "Bolt stress", "lines": [
+        {"name": "area", "expression": "pi/4 * 8**2", "unit": "mm2"}, {"name": "stress", "expression": "5000/area", "unit": "MPa"},
+        {"name": "height", "expression": "size_z(plate) + h", "unit": "mm"}]},
+        {"id": "bad", "title": "Bad", "lines": [{"name": "h", "expression": "1"}, {"name": "x", "expression": "nothing + 1"}]}]
+    model["checks"] = [{"id": "ok", "expression": "calc(bolt, stress) < 100"}, {"id": "none", "expression": "calc(bolt, nope) < 1"}]
+    first = run(tmp_path, monkeypatch, model)
+    good, bad = first["calculations"]
+    assert good["ok"] and [r["value"] for r in good["lines"]] == pytest.approx([math.pi * 16, 5000 / (math.pi * 16), 20])
+    assert not bad["ok"] and "already in use" in bad["lines"][0]["message"] and "nothing" in bad["lines"][1]["message"]
+    assert [c["status"] for c in first["checks"]] == ["passed", "not_checked"]
+    model["parameters"][0]["value"] = 15
+    changed = run(tmp_path, monkeypatch, model, before=first)["changes"]["calculations"]
+    assert [(c["name"], c["before"], c["after"]) for c in changed] == [("height", pytest.approx(20), pytest.approx(30))]
+
+
+def drawn(length):
+    face = {"feature": "bolt_hole", "kind": "cylinder", "expect": 1}
+    side = {"feature": "plate", "normal": "+X", "expect": 1}
+    return design(f("plate", "box", length="length", width=60, height=10),
+                  f("bolt_hole", "hole", face={"feature": "plate", "normal": "+Z"}, positions=[["length/2 - 10", 0]], diameter=6, origin="world"),
+                  f("lid", "box", length=20, width=20, height=5, position=[0, 0, 40], operation="new"),
+                  parameters=[{"name": "length", "value": length}],
+                  bodies=[{"id": "plate", "name": "Base plate", "material": "steel_s235", "partNumber": "SV-001", "revision": "A"},
+                          {"id": "lid", "material": "pom", "partNumber": "SV-002", "revision": "A"}],
+                  instances=[{"id": "base", "body": "plate"}, {"id": "l1", "body": "lid"}, {"id": "l2", "body": "lid", "position": [30, 0, 0]}],
+                  drawings=[{"id": "part", "componentId": "plate", "title": "Base plate", "autoDimensions": False,
+                             "views": [{"id": "top", "kind": "top"}, {"id": "front", "kind": "front"}],
+                             "dimensions": [{"id": "wide", "viewId": "front", "kind": "extent", "axis": "X"},
+                                            {"id": "bore", "viewId": "top", "kind": "diameter", "reference": {"kind": "cylinder", "part": "plate", "ref": face}},
+                                            {"id": "edge", "viewId": "top", "kind": "distance", "axis": "X", "offsetMm": 25,
+                                             "reference": {"kind": "cylinder", "part": "plate", "ref": face},
+                                             "secondReference": {"kind": "plane", "part": "plate", "ref": side}}]},
+                            {"id": "all", "componentId": None, "title": "Assembly", "autoDimensions": False, "includeBom": True,
+                             "views": [{"id": "iso", "kind": "isometric"}]}])
+
+
+def test_drawings_follow_the_design_and_list_the_parts(tmp_path, monkeypatch):
+    for length in (100, 160):
+        result = run(tmp_path, monkeypatch, drawn(length), action="draw", name="Rig")
+        assert result["status"] == "done", result
+        assert [s["issues"] for s in result["sheets"]] == [[], []]
+        assert result["sheets"][0]["dimensions"] == [f"front extent: {length}", "top diameter: Ø6", "top distance: 10"]
+    names = {x["name"] for x in result["files"]}
+    assert names == {"drawings.json", *(f"drawing-{s}.{e}" for s in ("part", "all") for e in ("svg", "pdf", "dxf"))}
+    part, whole = json.loads((tmp_path / "out/drawings.json").read_text(encoding="utf-8"))["sheets"]
+    words = " ".join(p["text"] for p in whole["primitives"] if p["type"] == "text")
+    assert "SV-001" in words and "SV-002" in words
+    hole = next(x for x in part["features"] if x["feature"] == "bolt_hole")
+    assert hole["part"] == "plate" and hole["radiusMm"] == 3 and hole["ref"]["feature"] == "bolt_hole"
+    moved = [x for x in whole["features"] if x["part"] == "l2" and x["kind"] == "plane"]
+    assert len(moved) == 6 and max(x["center"][0] for x in moved) == pytest.approx(40)
+
+
+def test_a_drawing_says_what_it_can_no_longer_find(tmp_path, monkeypatch):
+    model = drawn(100)
+    model["features"][1]["suppressed"] = True
+    sheet = run(tmp_path, monkeypatch, model, action="draw")["sheets"][0]
+    assert {i["id"] for i in sheet["issues"]} == {"bore", "edge"} and "choose again" in sheet["issues"][0]["message"].lower()
+    model["drawings"][0]["componentId"] = "gone"
+    assert "'gone'" in run(tmp_path, monkeypatch, model, action="draw")["message"]

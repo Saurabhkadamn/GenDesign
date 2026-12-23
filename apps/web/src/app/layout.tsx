@@ -5,7 +5,7 @@ import { Analytics } from '@vercel/analytics/next';
 import { PRODUCT, TAGLINE } from '@/lib/brand';
 import Script from 'next/script';
 import './globals.css';
-import './workspace.css';
+import './shared.css';
 
 export const metadata: Metadata = {
   title: PRODUCT,

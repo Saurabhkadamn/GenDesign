@@ -2,15 +2,15 @@
 
 **[Open the live app](https://forma-cad-eosin.vercel.app/)** · [Project architecture and current limitations](docs/CLOUD_VERIFICATION.md)
 
-Shapevio (earlier called Forma) is an experimental CAD copilot. You describe a part or assembly in chat; it can ask for missing information, perform a preliminary engineering calculation when needed, generate Python CAD source, build it in an isolated sandbox, and return a 3D preview with downloadable design files. You can continue the conversation to request edits. The engineer remains responsible for reviewing dimensions, fit, strength, and manufacturability before using a design.
+Shapevio (earlier called Forma) is a CAD application in the browser. You describe a part or machine in chat, click the 3D model, or edit the feature tree. Each change is rebuilt and checked, and you get the 3D model, drawings, a parts list, calculations, simulation and files for other CAD programs. The engineer remains responsible for reviewing dimensions, fit, strength, and manufacturability before using a design.
 
 ## Try the hosted app
 
-This is a shared testing workspace: other visitors can see its projects, so **do not enter private designs or personal information**. The demo is limited to six new design runs in a rolling 24-hour period and three follow-ups per run to bound cloud/model usage.
+This is a shared testing workspace: other visitors can see its projects, so **do not enter private designs or personal information**. The demo has a daily limit to bound cloud and model usage.
 
 1. Open the [live Shapevio workspace](https://forma-cad-eosin.vercel.app/) and sign in with the reviewer account below.
 2. Create a project and ask for a simple part, for example: “Create an 80 × 50 × 6 mm mounting plate with four Ø6 mm through-holes at X = ±30 mm and Y = ±15 mm, and R3 outer corners.”
-3. Watch the run activity, inspect the 3D preview and files, then request an edit in the same chat. Download the STEP or GLB file if the run publishes one.
+3. The project opens in the Design Studio. Look at the 3D model, ask for a change in the same chat, make a drawing, then download STEP or other files under Import / export.
 
 **Reviewer account:** Email: `forma.public.demo@example.com` · Password: `ngsa0Jr-R3zLhVyqh-pYZLR1`. There is no self-signup flow.
 
@@ -18,7 +18,8 @@ If the shared run allowance has been used, try later or [contact the maintainer]
 
 ## Design Studio
 
-The Studio adds an editable feature tree, click-to-edit 3D view, design rules, simulation, and import and export. See
+Every project opens in the Studio: 3D model with an editable feature tree, drawings, parts list, calculations, design rules,
+simulation, and import and export. See
 [what it does and its limits](docs/DESIGN_STUDIO.md). To run Shapevio on your own server with your own AI model, see
 [deploy/onprem](deploy/onprem/README.md).
 
@@ -26,7 +27,7 @@ The Studio adds an editable feature tree, click-to-edit 3D view, design rules, s
 
 | Layer | Responsibility |
 | --- | --- |
-| `apps/web` | Next.js chat, project workspace, preview, files, downloads and Web Analytics. |
+| `apps/web` | Next.js projects page, Design Studio, settings and Web Analytics. |
 | `apps/api` | Python FastAPI routes, accounts, projects, model settings, run admission and artifacts. |
 | LangGraph | Engineering triage, optional calculation/approval, CAD generation, repair and publication state. Checkpoints are stored in Supabase Postgres. |
 | Vercel Workflow | Advances graph work after the HTTP request finishes; human pauses resume through the API. |
