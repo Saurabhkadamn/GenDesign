@@ -1032,3 +1032,20 @@ The oracles and variants need independent review before evaluation. No model
 calls were dispatched for this specification. After the two saved runs qualify,
 review the oracles, freeze the model and harness settings, and schedule the
 approved evaluation budget. Record the holdout results separately.
+
+### 2026-12-23 workspace and access recheck
+
+The harness progress record and architecture review now live under
+`docs/decisions/`. The branch remains `codex/cad-observation-budget-20261022`
+at `547366b`. Existing uncommitted application changes were left untouched.
+The public production health endpoint returned HTTP 200. The recorded
+isolated preview health endpoint returned HTTP 410. The private Forma
+directory and Vercel CLI were unavailable. No authenticated job or saved-run
+state was read, and no runs were resumed or duplicated.
+
+Next, restore private evaluation access and Vercel authentication, establish
+a fresh isolated preview with verified non-production database identity, and
+read both preserved run states before qualifying provider tool actions.
+Resume each once at a safe boundary only after qualification. Verify the
+pump STEP states, notebook, chains and inventory and the agentic 60 unique
+artifacts. Keep the public default unchanged until broader acceptance passes.
