@@ -12,9 +12,11 @@ from fastapi import HTTPException
 from langsmith import traceable
 
 from .. import db
+from ..brand import PRODUCT
 from ..config import settings
 from ..security import decrypt_secret_set
 from ..tracing import sanitize
+from . import caching
 from .capabilities import validate_qualification
 from .cooldown import with_cooldown
 
@@ -136,6 +138,22 @@ async def catalog(refresh=False):
     return rows
 
 
+async def known_context(provider: str, base_url: str | None, model_id: str, key: str) -> int | None:
+    """How much a directly connected model can read, when a public source or the provider says so."""
+    from . import native
+    from .openai_compatible import is_private_endpoint
+    found = await native.context_length({"provider": provider, "base_url": base_url, "model_id": model_id, "api_key": key})
+    if found or (base_url and is_private_endpoint(base_url)):
+        return found  # the names of private models are never looked up outside
+    try:
+        rows = await catalog()  # one public list; the model name is compared here
+    except (ModelFailure, httpx.HTTPError, ValueError):
+        return None
+    name = model_id.lower().rsplit("/", 1)[-1]
+    sizes = [m.get("context_length") for m in rows if m["id"].lower().rsplit("/", 1)[-1] == name and m.get("context_length")]
+    return min(sizes) if sizes else None
+
+
 def free_tool_model(model):
     try:
         pricing = model["pricing"]
@@ -190,7 +208,7 @@ def failure(status: int, body: str, *, secret: str = "") -> ModelFailure:
         "too many input tokens", "input token limit", "prompt token limit",
     )):
         return ModelFailure("context_overflow",
-            "The model rejected the prompt as larger than its context window. Forma can retry with less dialogue while preserving the authoritative request.",
+            f"The model rejected the prompt as larger than its context window. {PRODUCT} can retry with less dialogue while preserving the authoritative request.",
             diagnostic, status_code=status)
     if status >= 500 and any(word in body.lower() for word in ("overload", "capacity", "unavailable")):
         return ModelFailure("overloaded", "The selected model's provider is temporarily overloaded. Wait, then Continue, or select another connection in Settings.", diagnostic)
@@ -212,7 +230,8 @@ def _trace_inputs(inputs: dict) -> dict:
 @traceable(name="OpenRouter chat", run_type="llm", process_inputs=_trace_inputs)
 async def _openrouter_chat(*, api_key: str, model_id: str, messages: list[dict], tools: list[dict],
                            token_parameter: str, output_tokens: int, provider: dict,
-                           web_search: bool, max_searches: int, parallel_tool_calls: bool = False):
+                           web_search: bool, max_searches: int, parallel_tool_calls: bool = False,
+                           session: str | None = None):
     request_tools = list(tools)
     if web_search and max_searches > 0:
         request_tools.append({"type": "openrouter:web_search", "parameters": {
@@ -229,7 +248,8 @@ async def _openrouter_chat(*, api_key: str, model_id: str, messages: list[dict],
     if parallel_tool_calls:
         payload["parallel_tool_calls"] = False
     response = await db.client().post("https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}"},
+        # The session keeps one chat at one provider, where its cache is.
+        headers={"Authorization": f"Bearer {api_key}", **({"x-session-id": session} if session else {})},
         json=payload, timeout=240)
     return {"status": response.status_code,
             "body": (response.text if response.is_success else sanitize(response.text, [api_key])),
@@ -239,6 +259,8 @@ async def _openrouter_chat(*, api_key: str, model_id: str, messages: list[dict],
 async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict], *, max_tokens: int | None = None,
                web_search=False, max_searches=0, allow_fallback=True):
     cfg = settings()
+    messages = caching.marked(config, messages)
+    session = config.get("cache_session") if caching.enabled(config) else None
     model = None
     try:
         model = next((m for m in await catalog() if m["id"] == config["model_id"]), None)
@@ -271,7 +293,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                 messages=messages, tools=tools, token_parameter=token_parameter,
                 output_tokens=output_tokens, provider=policy,
                 web_search=web_search, max_searches=max_searches,
-                parallel_tool_calls=supports_parallel_parameter,
+                parallel_tool_calls=supports_parallel_parameter, session=session,
                 langsmith_extra={"metadata": trace_metadata})
             if raw["status"] == 402:
                 # OpenRouter rejects a request when the reserved completion
@@ -289,7 +311,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                         messages=messages, tools=tools, token_parameter=token_parameter,
                         output_tokens=output_tokens, provider=policy,
                         web_search=web_search, max_searches=max_searches,
-                        parallel_tool_calls=supports_parallel_parameter,
+                        parallel_tool_calls=supports_parallel_parameter, session=session,
                         langsmith_extra={"metadata": trace_metadata})
     except (httpx.TimeoutException, TimeoutError):
         raise ModelFailure("timeout", "The model exceeded its response timeout. Its outcome is uncertain; Continue only when ready to retry.") from None
@@ -325,8 +347,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                               "input": recovered["input"]})
         usage = body.get("usage", {})
         from .provenance import response_provenance
-        return {"provenance": response_provenance(config, body, output_tokens), "message": safe_message, "calls": calls, "inputTokens": usage.get("prompt_tokens", 0),
-                "outputTokens": usage.get("completion_tokens", 0), "cost": usage.get("cost"),
+        return {"provenance": response_provenance(config, body, output_tokens), "message": safe_message, "calls": calls, **caching.counts(usage), "cost": usage.get("cost"),
                 "webSearchRequests": (usage.get("server_tool_use") or {}).get("web_search_requests", 0)}
     except (KeyError, IndexError, ValueError, TypeError, AttributeError):
         return _tool_protocol_retry_result(body)
@@ -338,9 +359,12 @@ async def turn(config: dict, messages: list[dict], tools: list[dict], *, max_tok
     from ..tools import provider_tools
     from .provenance import require_qualified_identity
     tools = provider_tools(config, tools)
-    if config.get("provider", "openrouter") == "openai_compatible":
-        from .openai_compatible import turn as compatible_turn
-        result = await compatible_turn(config, messages, tools, max_tokens=max_tokens,
+    if config.get("provider", "openrouter") != "openrouter":
+        if config["provider"] == "openai_compatible":
+            from .openai_compatible import turn as direct_turn
+        else:
+            from .native import turn as direct_turn
+        result = await direct_turn(config, messages, tools, max_tokens=max_tokens,
                                      web_search=web_search, max_searches=max_searches,
                                      allow_fallback=allow_fallback)
         return require_qualified_identity(config, result)

@@ -3,10 +3,11 @@
 | Read this | For |
 | --- | --- |
 | [DESIGN_STUDIO.md](DESIGN_STUDIO.md) | What the Studio does, its limits, and how to try it |
+| [MODELS.md](MODELS.md) | Which AI models can be connected, and how tokens are saved |
 | [CLOUD.md](CLOUD.md) | How the hosted version is built and deployed |
 | [OPERATIONS.md](OPERATIONS.md) | Running the hosted version day to day |
 | [CLOUD_VERIFICATION.md](CLOUD_VERIFICATION.md) | Public overview of the live demo |
-| [../deploy/onprem](../deploy/onprem/README.md) | Running Forma on your own server |
+| [../deploy/onprem](../deploy/onprem/README.md) | Running Shapevio on your own server |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Code standards |
 
 Folders:

@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { ArrowUpRight, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { post } from '@/lib/api';
+import { PRODUCT, TAGLINE } from '@/lib/brand';
+import { BrandMark } from './brand-mark';
 
 export function AuthForm({
   changePassword = false,
@@ -15,18 +17,15 @@ export function AuthForm({
   return (
     <main className="auth-page">
       <div className="auth-brand">
-        <span className="forma-symbol">f</span>
-        <span>
-          forma<span className="wordmark-dot">.</span>
-        </span>
+        <BrandMark />
+        <span>{PRODUCT}</span>
       </div>
       <div className="auth-card">
-        <span className="eyebrow">YOUR ENGINEERING WORKSPACE</span>
-        <h1>{changePassword ? 'Make it your own.' : 'Good ideas take shape here.'}</h1>
+        <h1>{changePassword ? 'Choose a new password' : 'Sign in'}</h1>
         <p>
           {changePassword
             ? 'Set a new password before opening your workspace.'
-            : 'Sign in to turn a conversation into something you can build.'}
+            : `${TAGLINE}.`}
         </p>
         <form
           onSubmit={async (event) => {

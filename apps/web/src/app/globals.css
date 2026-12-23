@@ -1,27 +1,39 @@
 @import 'tailwindcss';
 @source '../../../../node_modules/streamdown/dist/*.js';
 
+/* One palette for the whole application. The first value is light, the second dark.
+   The system setting decides, unless the user picked one (see lib/theme.ts). */
 :root {
-  --background: #f7f7f2;
-  --foreground: #292d29;
-  --card: #fffefa;
-  --card-foreground: #292d29;
-  --popover: #fffefa;
-  --popover-foreground: #292d29;
-  --primary: #4b6254;
-  --primary-foreground: #ffffff;
-  --secondary: #efefe9;
-  --secondary-foreground: #474e46;
-  --muted: #efefe9;
-  --muted-foreground: #505b4c;
-  --accent: #e9eee6;
-  --accent-foreground: #354d3e;
-  --destructive: #a34137;
-  --border: #c4ccbe;
-  --input: #89967f;
-  --ring: #405d43;
-  --radius: 0.75rem;
+  color-scheme: light dark;
+  --background: light-dark(#f4f6f9, #121519);
+  --foreground: light-dark(#1a2028, #e6eaf0);
+  --card: light-dark(#ffffff, #1a1e24);
+  --card-foreground: light-dark(#1a2028, #e6eaf0);
+  --popover: light-dark(#ffffff, #1f242b);
+  --popover-foreground: light-dark(#1a2028, #e6eaf0);
+  --primary: light-dark(#1f56c4, #86aefc);
+  --primary-foreground: light-dark(#ffffff, #0b1a35);
+  --secondary: light-dark(#eaeef3, #252b33);
+  --secondary-foreground: light-dark(#38424f, #c8d0da);
+  --muted: light-dark(#eaeef3, #252b33);
+  --muted-foreground: light-dark(#566170, #a3aebc);
+  --accent: light-dark(#e4edfd, #1d2f50);
+  --accent-foreground: light-dark(#194596, #b5cdfd);
+  --destructive: light-dark(#b3261e, #f29b93);
+  --border: light-dark(#dbe1e8, #303740);
+  --input: light-dark(#8a96a5, #6b7683);
+  --ring: light-dark(#1f56c4, #86aefc);
+  --ok: light-dark(#176639, #7fd6a0);
+  --ok-soft: light-dark(#dcf3e4, #173425);
+  --bad: light-dark(#a3221a, #f5a59d);
+  --bad-soft: light-dark(#fce6e3, #41201d);
+  --warn: light-dark(#7d5300, #eec06c);
+  --warn-soft: light-dark(#fcefd2, #3a2c10);
+  --select: light-dark(#d9620f, #ff9a4d);
+  --radius: 0.5rem;
 }
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -84,17 +96,17 @@ button {
     box-shadow 160ms;
 }
 :focus-visible {
-  outline: 3px solid #405d43;
-  outline-offset: 3px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 ::selection {
-  background: #dce8d5;
+  background: color-mix(in srgb, var(--primary) 28%, transparent);
 }
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d7dccf;
+  background: color-mix(in srgb, var(--input) 45%, transparent);
   border-radius: 8px;
 }

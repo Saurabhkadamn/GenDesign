@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { TracingPanel } from './tracing-panel';
+import { findPreset, PRESETS, presetFor } from './model-presets';
 import {
   defaultLimits,
   type AgentRole,
@@ -22,12 +23,68 @@ import {
   type Profile,
 } from '@forma/core';
 
+type Usage = { model: string; chats: number; input: number; cached: number; written: number; output: number; cost: number | null };
+
+/** Service, address and model name. Choosing a service fills in its address. */
+function ServiceFields({ model }: { model?: ModelConfigView }) {
+  const [preset, setPreset] = useState(() => presetFor(model?.provider, model?.base_url));
+  const [url, setUrl] = useState(model?.base_url ?? preset.url);
+  return (
+    <>
+      <label>
+        Service
+        <select value={preset.name} onChange={(e) => { const next = findPreset(e.target.value); setPreset(next); setUrl(next.url); }}>
+          {PRESETS.map(({ group, items }) => (
+            <optgroup key={group} label={group}>{items.map((p) => <option key={p.name}>{p.name}</option>)}</optgroup>
+          ))}
+        </select>
+        {preset.note && <span className="muted-copy">{preset.note}</span>}
+      </label>
+      <input type="hidden" name="provider" value={preset.provider} />
+      {!preset.fixed && (
+        <label>
+          Address
+          <input name="baseUrl" type="url" autoComplete="off" required placeholder="https://models.your-company.com/v1"
+            pattern="(?!.*YOUR-).*" title="Replace YOUR-… with your own name" value={url} onChange={(e) => setUrl(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Model name
+        <input name="modelId" list={preset.provider === 'openrouter' ? 'openrouter-model-options' : undefined} autoComplete="off"
+          placeholder={preset.example} defaultValue={model?.model_id ?? ''} required maxLength={160} />
+      </label>
+    </>
+  );
+}
+
+function UsageTable({ rows }: { rows: Usage[] }) {
+  const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+  if (!rows.length) return null;
+  return (
+    <section className="model-config">
+      <div className="model-heading"><strong>Studio token use, last 30 days</strong></div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="usage-table">
+          <thead><tr><th>Model</th><th>Chats</th><th>Read</th><th>From cache</th><th>Saved to cache</th><th>Written</th><th>Cost</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.model}><th scope="row">{r.model}</th><td>{r.chats}</td><td>{number.format(r.input)}</td>
+              <td>{r.input ? `${Math.round((100 * r.cached) / r.input)}%` : '0%'}</td><td>{number.format(r.written)}</td><td>{number.format(r.output)}</td>
+              <td>{r.cost === null ? 'Not reported' : `$${Number(r.cost).toFixed(2)}`}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <p className="muted-copy">Text read from the cache costs a small part of the normal price. The exact discount depends on the provider.</p>
+    </section>
+  );
+}
+
 export function AdminPanel() {
   const [tab, setTab] = useState<'models' | 'controls' | 'users' | 'tracing'>('models');
   const [models, setModels] = useState<ModelConfigView[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelOptions | null>(null);
   const [catalogNotice, setCatalogNotice] = useState('');
   const [users, setUsers] = useState<Profile[]>([]);
+  const [usage, setUsage] = useState<Usage[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     emergencyStop: false,
     engineeringEnabled: true,
@@ -51,6 +108,7 @@ export function AdminPanel() {
   }
   useEffect(() => {
     let active = true;
+    api<Usage[]>('admin/usage').then((rows) => active && setUsage(rows)).catch(() => undefined);
     // Catalog outages must not prevent account management or emergency-stop access.
     api<ModelOptions>('admin/model-options')
       .then((options) => {
@@ -124,8 +182,8 @@ export function AdminPanel() {
             <p className="muted-copy" role={modelOptions.syntheticNemotronTesting ? 'alert' : undefined}>
               {modelOptions.freeOnly
                 ? 'Free-only testing is enabled. Paid inference is blocked on the server.'
-                : 'Choose any OpenRouter model, paid or free. Usage charges depend on the model you choose.'}{' '}
-              OpenRouter suggestions are shown when available; compatible providers accept any exact model ID. The connection test checks whether the selected model can call the CAD tools.
+                : 'Choose any service and any model, paid or free. The provider bills you directly.'}{' '}
+              The test checks whether the model can use the CAD tools.
               {modelOptions.syntheticNemotronTesting &&
                 ' Temporary Nemotron testing is enabled: NVIDIA may retain synthetic test prompts. Do not enter private project data.'}
             </p>
@@ -168,8 +226,9 @@ export function AdminPanel() {
                 </div>
                 {model && (
                   <div className="model-summary">
-                    <span>{model.provider ?? 'openrouter'}</span>
+                    <span>{presetFor(model.provider, model.base_url).name}</span>
                     <span>{model.model_id}</span>
+                    {Boolean(model.qualification?.resolvedModel) && model.qualification!.resolvedModel !== model.model_id && <span>Answers as {String(model.qualification!.resolvedModel)}</span>}
                     <code>{model.key_hint}</code>
                   </div>
                 )}
@@ -195,7 +254,8 @@ export function AdminPanel() {
                         maxTokens: data.get('maxTokens') ? Number(data.get('maxTokens')) : null,
                         contextLength: data.get('contextLength') ? Number(data.get('contextLength')) : null,
                         reasoningTokenReserve: Number(data.get('reasoningTokenReserve') || 0),
-                        dataCollection: data.get('dataCollection'),
+                        dataCollection: data.get('dataCollection') ?? undefined,
+                        promptCache: data.get('promptCache'),
                         apiKeys: data.getAll('apiKeys')
                           .map(String)
                           .map((key) => key.trim())
@@ -205,37 +265,7 @@ export function AdminPanel() {
                     }, 'Connection saved. Test it before activation.');
                   }}
                 >
-                  <label>
-                    Provider
-                    <select name="provider" defaultValue={model?.provider ?? 'openrouter'}>
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="openai_compatible">OpenAI-compatible endpoint</option>
-                    </select>
-                  </label>
-                  <label>
-                    Base URL
-                    <input
-                      name="baseUrl"
-                      type="url"
-                      autoComplete="off"
-                      placeholder="https://integrate.api.nvidia.com/v1"
-                      defaultValue={model?.base_url ?? ''}
-                    />
-                    <span className="muted-copy">Required for OpenAI-compatible providers; leave blank for OpenRouter.</span>
-                  </label>
-                  <label>
-                    Model ID
-                    <input
-                      name="modelId"
-                      list="openrouter-model-options"
-                      autoComplete="off"
-                      placeholder="provider/model-id"
-                      defaultValue={model?.model_id ?? ''}
-                      required
-                      maxLength={160}
-                    />
-                    <span className="muted-copy">Paste the exact model ID supported by the selected provider.</span>
-                  </label>
+                  <ServiceFields model={model} />
                   <label>
                     API key
                     <input
@@ -271,11 +301,18 @@ export function AdminPanel() {
                   <details><summary>Context and data settings</summary>
                     <label>Model context capacity (tokens)
                       <input name="contextLength" type="number" min={4096} step={1}
-                        defaultValue={model?.context_length ?? ''} placeholder="Use provider catalog when available" />
+                        defaultValue={model?.context_length ?? ''} placeholder="Found automatically when known" />
                     </label>
                     <label>Reserved reasoning tokens
                       <input name="reasoningTokenReserve" type="number" min={0} step={1}
                         defaultValue={model?.reasoning_token_reserve ?? 0} />
+                    </label>
+                    <label>Prompt caching
+                      <select name="promptCache" defaultValue={model?.prompt_cache ?? 'auto'}>
+                        <option value="auto">Automatic (recommended)</option>
+                        <option value="off">Off</option>
+                      </select>
+                      <span className="muted-copy">Lets the provider reuse text it has already read in the same chat, at a lower price.</span>
                     </label>
                     <label>OpenRouter provider data collection
                       <select name="dataCollection" defaultValue={model?.data_collection ?? 'deny'}>
@@ -340,6 +377,7 @@ export function AdminPanel() {
               </section>
             );
           })}
+          <UsageTable rows={usage} />
           <div className="security-note">
             <ShieldCheck size={15} />
             Keys are encrypted on the server and cannot be read back by the browser.

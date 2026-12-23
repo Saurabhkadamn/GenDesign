@@ -1,8 +1,10 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { Canvas, type ThreeEvent } from '@react-three/fiber';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Bounds, GizmoHelper, GizmoViewport, Grid, OrbitControls, useBounds, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { useDark } from '@/lib/theme';
+import { VIEWS, type ViewName } from './views';
 import { round, type Pick, type Topology } from './types';
 
 type Part = { id: string; body: string; geometry: THREE.BufferGeometry; position: THREE.Vector3; turn: THREE.Quaternion; color: THREE.Color };
@@ -21,8 +23,16 @@ function decode(text: string) {
   return bytes.buffer;
 }
 
-function Fit({ version }: { version: string }) {
-  const bounds = useBounds();
+type Look = { name: ViewName; turn: number };
+function Fit({ version, look }: { version: string; look?: Look }) {
+  const bounds = useBounds(), camera = useThree((s) => s.camera), turned = useRef(0);
+  useEffect(() => {
+    if (!look || look.turn === turned.current) return;
+    turned.current = look.turn;
+    const { center, distance } = bounds.refresh().clip().getSize(), { from } = VIEWS[look.name];
+    const way = from ? new THREE.Vector3(...from) : camera.position.clone().sub(center);
+    bounds.moveTo(center.clone().addScaledVector(way.normalize(), distance)).lookAt({ target: center, up: [0, 0, 1] });
+  }, [bounds, camera, look]);
   useEffect(() => {
     bounds.refresh().clip().fit();
   }, [bounds, version]);
@@ -47,7 +57,7 @@ function FaceMark({ part, start, count, color }: { part: Part; start: number; co
 }
 
 function Edges({ part, topology, selected, onPick }: { part: Part; topology: Topology; selected: number[]; onPick: (index: number, event: ThreeEvent<MouseEvent>) => void }) {
-  const edges = topology.bodies[part.body].edges;
+  const edges = topology.bodies[part.body].edges, dark = useDark();
   const { geometry, owner } = useMemo(() => {
     const points: number[] = [], owner: number[] = [];
     edges.forEach((edge, index) => {
@@ -69,7 +79,7 @@ function Edges({ part, topology, selected, onPick }: { part: Part; topology: Top
   return (
     <>
       <lineSegments geometry={geometry} onClick={(event) => event.index !== undefined && onPick(owner[Math.floor(event.index / 2)], event)}>
-        <lineBasicMaterial color="#30372e" />
+        <lineBasicMaterial color={dark ? '#0b0d10' : '#2a323c'} />
       </lineSegments>
       {selected.length > 0 && (
         <lineSegments geometry={chosen} raycast={() => null} renderOrder={3}>
@@ -199,9 +209,9 @@ function useJson<T>(url?: string) {
   return loaded?.url === url ? loaded : undefined;
 }
 
-export function StudioViewer({ view, study, onCloseStudy, version, hidden, picks, glow, mode, onPick, onClear }: {
+export function StudioViewer({ view, study, onCloseStudy, version, hidden, picks, glow, mode, look, onPick, onClear }: {
   view: Record<string, string>; study?: string; onCloseStudy: () => void; version: string; hidden: string[]; picks: Pick[]; glow: string | null;
-  mode: 'face' | 'edge'; onPick: (pick: Pick, add: boolean) => void; onClear: () => void;
+  mode: 'face' | 'edge'; look: Look; onPick: (pick: Pick, add: boolean) => void; onClear: () => void;
 }) {
   const topology = useJson<Topology>(view['topology.json']);
   const result = useJson<StudyView>(study);
@@ -210,15 +220,15 @@ export function StudioViewer({ view, study, onCloseStudy, version, hidden, picks
   if (topology?.failed || result?.failed) return <div className="viewer-error" role="alert">The 3D view could not be loaded. Reload the page to try again.</div>;
   if (!shown) return <div className="viewer-loading">Loading geometry…</div>;
   return study && result?.value
-    ? <StudyScene key={study} view={result.value} onClose={onCloseStudy} />
+    ? <StudyScene key={study} view={result.value} look={look} onClose={onCloseStudy} />
     : (
-      <Scene version={version} onClear={onClear}>
+      <Scene version={version} look={look} onClear={onClear}>
         <Parts url={view['preview.glb']} topology={topology!.value!} hidden={hidden} picks={picks} glow={glow} mode={mode} onPick={onPick} />
       </Scene>
     );
 }
 
-function StudyScene({ view, onClose }: { view: StudyView; onClose: () => void }) {
+function StudyScene({ view, look, onClose }: { view: StudyView; look: Look; onClose: () => void }) {
   const names = Object.keys(view.parts[0].fields);
   const [field, setField] = useState(names[0]);
   const natural = useMemo(() => goodScale(view), [view]);
@@ -226,7 +236,7 @@ function StudyScene({ view, onClose }: { view: StudyView; onClose: () => void })
   const limits = useMemo(() => range(view.parts.map((p) => new Float32Array(decode(p.fields[field])))), [view, field]);
   return (
     <>
-      <Scene version={view.title} onClear={() => {}}><StudyMesh view={view} field={field} scale={natural * factor} /></Scene>
+      <Scene version={view.title} look={look} onClear={() => {}}><StudyMesh view={view} field={field} scale={natural * factor} /></Scene>
       <div className="st-legend">
         <div className="st-row">
           <label>Show <select value={field} onChange={(e) => setField(e.target.value)}>{names.map((n) => <option key={n}>{n}</option>)}</select></label>
@@ -244,18 +254,19 @@ function StudyScene({ view, onClose }: { view: StudyView; onClose: () => void })
   );
 }
 
-function Scene({ children, version, onClear }: { children: React.ReactNode; version: string; onClear: () => void }) {
+function Scene({ children, version, look, onClear }: { children: React.ReactNode; version: string; look: Look; onClear: () => void }) {
+  const dark = useDark();
   return (
     <Canvas camera={{ position: [160, -220, 170], up: [0, 0, 1], fov: 38 }} dpr={[1, 2]} onPointerMissed={onClear} raycaster={{ params: { Line: { threshold: 1 } } as THREE.RaycasterParameters }}>
       <ambientLight intensity={1.4} />
       <directionalLight position={[200, -200, 300]} intensity={2.4} />
       <directionalLight position={[-100, 150, 80]} intensity={1} />
       <Suspense fallback={null}>
-        <Bounds margin={1.3}>{children}<Fit version={version} /></Bounds>
+        <Bounds margin={1.3}>{children}<Fit version={version} look={look} /></Bounds>
       </Suspense>
-      <Grid infiniteGrid rotation={[Math.PI / 2, 0, 0]} sectionSize={50} cellSize={10} cellThickness={0.4} sectionThickness={0.7} cellColor="#d3d9c9" sectionColor="#c4cdb9" fadeDistance={1500} />
+      <Grid infiniteGrid rotation={[Math.PI / 2, 0, 0]} sectionSize={50} cellSize={10} cellThickness={0.4} sectionThickness={0.7} cellColor={dark ? '#2b323b' : '#d3dae3'} sectionColor={dark ? '#3a434f' : '#b9c4d1'} fadeDistance={1500} />
       <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
-      <GizmoHelper alignment="bottom-right" margin={[60, 60]}><GizmoViewport axisColors={['#ba7970', '#93a27d', '#769ab1']} labelColor="#ffffff" /></GizmoHelper>
+      <GizmoHelper alignment="bottom-right" margin={[60, 60]}><GizmoViewport axisColors={['#d0453b', '#3d9a50', '#2f6fdb']} labelColor="#ffffff" /></GizmoHelper>
     </Canvas>
   );
 }

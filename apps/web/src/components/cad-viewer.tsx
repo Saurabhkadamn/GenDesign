@@ -60,7 +60,7 @@ function ViewModel({
         for (const mat of mats) {
           if (mat instanceof THREE.MeshStandardMaterial) {
             mat.wireframe = wireframe;
-            mat.emissive.set(selected.includes(node.name) ? '#61744b' : '#000000');
+            mat.emissive.set(selected.includes(node.name) ? '#1f56c4' : '#000000');
             mat.emissiveIntensity = 0.22;
             mat.roughness = 0.68;
             mat.metalness = 0.12;
@@ -198,14 +198,14 @@ export function CadScene({
             cellSize={10}
             cellThickness={0.4}
             sectionThickness={0.7}
-            cellColor="#d3d9c9"
-            sectionColor="#c4cdb9"
+            cellColor="#9aa5b3"
+            sectionColor="#7c8896"
             fadeDistance={1500}
           />
         )}
         <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
         <GizmoHelper alignment="bottom-right" margin={[60, 60]}>
-          <GizmoViewport axisColors={['#ba7970', '#93a27d', '#769ab1']} labelColor="#ffffff" />
+          <GizmoViewport axisColors={['#d0453b', '#3d9a50', '#2f6fdb']} labelColor="#ffffff" />
         </GizmoHelper>
       </Canvas>
     </ViewerBoundary>

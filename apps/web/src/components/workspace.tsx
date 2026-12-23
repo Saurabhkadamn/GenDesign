@@ -53,6 +53,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+import { PRODUCT } from '@/lib/brand';
+import { BrandMark } from './brand-mark';
+import { ThemeButton } from './theme-button';
 import { api, post } from '@/lib/api';
 import {
   emptyManifest,
@@ -458,8 +461,8 @@ export function Workspace({
         className={`workspace ${!sidebar ? 'sidebar-collapsed' : ''} ${viewerTab === 'drawings' && drawingFocus ? 'drawing-focused' : ''} mobile-${mobilePanel}`}
       >
         <header className="topbar">
-          <Link className="brand" href="/" aria-label="Forma home">
-            <span className="forma-symbol">f</span>forma<span className="wordmark-dot">.</span>
+          <Link className="brand" href="/" aria-label={`${PRODUCT} home`}>
+            <BrandMark />{PRODUCT}
           </Link>
           <div className="header-divider" />
           <button
@@ -498,11 +501,12 @@ export function Workspace({
                     : 'Setup required'}
           </span>
           {project && (
-            <Link className="export-btn" href={`/studio/${project.id}`}>
+            <Link className="primary-btn" href={`/studio/${project.id}`}>
               <Boxes size={15} />
               Design Studio
             </Link>
           )}
+          <ThemeButton />
           <button className="subtle-btn history-button" onClick={() => setModal('history')}>
             <History size={15} />
             History
@@ -599,8 +603,8 @@ export function Workspace({
                 ) : (
                   <div className="tree-empty">
                     <Layers3 size={24} strokeWidth={1.25} />
-                    <p>A place for every part.</p>
-                    <span>Your components will appear here as your design takes shape.</span>
+                    <p>No parts yet</p>
+                    <span>Parts appear here after the first build.</span>
                   </div>
                 )}
               </>
@@ -706,9 +710,9 @@ export function Workspace({
             <div className="workspace-note">
               <span className="tiny-orbit" />
               <span>
-                Room for a new perspective.
+                Edit, simulate and export
                 <br />
-                <strong>Make something that matters.</strong>
+                <strong>in the Design Studio.</strong>
               </span>
             </div>
             <button onClick={() => setModal('help')}>
@@ -819,16 +823,12 @@ export function Workspace({
                     </div>
                     <span className="orbit-point" />
                   </div>
-                  <span className="eyebrow">AN OPEN SPACE FOR YOUR IDEAS</span>
+                  <span className="eyebrow">NEW DESIGN</span>
                   <h1>
-                    From a thought
-                    <br />
-                    to a thing.
+                    Describe what you need
                   </h1>
                   <p>
-                    Describe what you have in mind.
-                    <br />
-                    We’ll give it a little dimension.
+                    A part, a machine or an assembly. Give the sizes you know.
                   </p>
                   <button
                     className="start-design-btn"
@@ -1014,9 +1014,9 @@ export function Workspace({
             </span>
             <div>
               <strong>Design partner</strong>
-              <span>Let’s think it through.</span>
+              <span>Chat about this design</span>
             </div>
-            <span className="agent-tag">FORMA</span>
+
             <IconButton label="New project" onClick={() => setModal('projects')}>
               <Plus size={17} />
             </IconButton>
@@ -1034,14 +1034,14 @@ export function Workspace({
                     <Sparkles size={21} strokeWidth={1.3} />
                   </div>
                   <h2>
-                    What are we
+                    What do you
                     <br />
-                    making today?
+                    want to design?
                   </h2>
                   <p>
                     A single part. A moving assembly.
                     <br />
-                    Or an idea you haven’t quite figured out.
+                    You can also start from an existing file in the Design Studio.
                   </p>
                   <div className="suggestions">
                     <button
@@ -1087,7 +1087,7 @@ export function Workspace({
                   </div>
                   <div className="chat-intro-note">
                     <ShieldCheck size={13} />
-                    Your ideas stay in your private workspace.
+                    Your designs stay in your private workspace.
                   </div>
                 </div>
               ) : (
@@ -1099,7 +1099,7 @@ export function Workspace({
                       ) : (
                         <span className="user-dot" />
                       )}
-                      {message.role === 'assistant' ? 'Forma' : 'You'}
+                      {message.role === 'assistant' ? PRODUCT : 'You'}
                       <time>
                         {new Date(message.created_at).toLocaleTimeString([], {
                           hour: '2-digit',
@@ -1128,7 +1128,7 @@ export function Workspace({
                 <div className="run-waiting" role="status">
                   <CircleHelp size={15} />
                   <span>
-                    Forma needs your response. Follow the message above to answer a question or
+                    {PRODUCT} needs your response. Follow the message above to answer a question or
                     continue a paused step. Your saved design is retained.
                   </span>
                 </div>
@@ -1283,7 +1283,7 @@ export function Workspace({
               (pausedRequestUncertain ? (
                 <div className="resume-stack">
                   <p className="resume-hint">
-                    The previous model request timed out. Start a fresh run so Forma does not repeat
+                    The previous model request timed out. Start a fresh run so {PRODUCT} does not repeat
                     an uncertain billable request.
                   </p>
                   <button
@@ -1369,7 +1369,7 @@ export function Workspace({
               </div>
             </form>
             <div className="composer-footnote">
-              <span>Thoughtful design starts with a conversation.</span>
+              <span>Check important numbers before you build.</span>
               <span>
                 <Command size={10} />K
               </span>
@@ -1430,7 +1430,7 @@ export function Workspace({
                     history: 'Every successful design has a place in your history.',
                     settings: 'Configure the tools behind your workspace.',
                     feedback: 'Your feedback stays attached to this design revision.',
-                    help: 'You describe the intent. Forma handles the workspace.',
+                    help: `You describe the intent. ${PRODUCT} handles the workspace.`,
                     bom: 'Part quantities from this revision’s validated assembly inventory.',
                   }[modal ?? 'help']
                 }

@@ -26,6 +26,7 @@ def normalized_tool_history(messages: list[dict]) -> list[dict]:
     """
     result = deepcopy(messages)
     for message in result:
+        message.pop("native", None)  # another provider's own items
         if message.get("role") != "assistant":
             continue
         for call in message.get("tool_calls") or []:

@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from . import db, models, repository as repo
 from .config import settings
 from .contracts import AppSettings, ChatRequest, ResumeRequest, SessionView, TERMINAL, Project, WorkspaceState, Run, ModelConfigView, ModelOptions
-from .security import clear_session, encrypt_secret, encrypt_secret_set, require_profile, same_origin, set_session
+from .security import clear_session, decrypt_secret_set, encrypt_secret, encrypt_secret_set, require_profile, same_origin, set_session
 from .providers.openai_compatible import base_url as compatible_base_url, is_private_endpoint
 from .providers.capabilities import validate_candidate
 from .drawing_contracts import DrawingRequest, DrawingSubmission
@@ -348,9 +348,11 @@ async def dispatch(path: str, request: Request, response: Response):
         eligible = rows
         return {"freeOnly": settings().free_only, "syntheticNemotronTesting": settings().nemotron_testing,
                 "models": sorted([{"id": m["id"], "name": m.get("name", m["id"]), "contextLength": m.get("context_length", 0)} for m in eligible], key=lambda x: x["name"])}
+    if path == "admin/usage" and method == "GET":
+        return await db.rpc("studio_usage", {"p_days": 30})
     if path == "admin/models":
         if method == "GET":
-            fields = 'role,provider,base_url,model_id,max_output_tokens,key_hint,active,version,tested_at,context_length,reasoning_token_reserve,data_collection,qualification'
+            fields = 'role,provider,base_url,model_id,max_output_tokens,key_hint,active,version,tested_at,context_length,reasoning_token_reserve,data_collection,qualification,prompt_cache'
             rows = await db.rest("model_configs", params={"select":fields})
             drafts = await db.rest("model_config_candidates", params={"select":fields})
             working = {row["role"]: row for row in rows}
@@ -365,14 +367,14 @@ async def dispatch(path: str, request: Request, response: Response):
                 raise HTTPException(400, "Invalid role.")
             model_id = text(data, "modelId", 3, 160)
             provider = data.get("provider", "openrouter")
-            if provider not in ("openrouter", "openai_compatible"):
+            if provider not in ("openrouter", "openai_compatible", "anthropic", "openai"):
                 raise HTTPException(400, "Unsupported provider.")
             base_url = data.get("baseUrl")
             if base_url is not None and not isinstance(base_url, str):
                 raise HTTPException(400, "Invalid base URL.")
-            if provider == "openai_compatible":
-                if not base_url or not base_url.strip():
-                    raise HTTPException(400, "A base URL is required for an OpenAI-compatible provider.")
+            if provider == "openai_compatible" and not (base_url or "").strip():
+                raise HTTPException(400, "A base URL is required for an OpenAI-compatible provider.")
+            if provider != "openrouter" and (base_url or "").strip():
                 try:
                     base_url = compatible_base_url({"base_url": base_url})
                 except models.ModelFailure as exc:
@@ -385,7 +387,11 @@ async def dispatch(path: str, request: Request, response: Response):
                     raise HTTPException(400, "Max output tokens must be an integer between 16 and 131072.")
             active = await db.one("model_configs", {"role": f"eq.{role}"}, required=False)
             candidate = await db.one("model_config_candidates", {"role": f"eq.{role}"}, required=False)
-            old = candidate or active
+            # A saved key belongs to one service. Never send it to another address.
+            same = lambda row: row and row.get("provider", "openrouter") == provider and (  # noqa: E731
+                urlsplit(row.get("base_url") or "").netloc == urlsplit(base_url or "").netloc)
+            old = candidate if same(candidate) else active if same(active) else None
+            new_key = "Enter an API key for this connection." if candidate or active else "Enter an API key for the first connection."
             api_keys = data.get("apiKeys")
             if api_keys is not None:
                 if not isinstance(api_keys, list):
@@ -409,17 +415,17 @@ async def dispatch(path: str, request: Request, response: Response):
                 elif is_private_endpoint(base_url or ""):
                     encrypted, hint = encrypt_secret("not-needed", role), "no key"
                 else:
-                    raise HTTPException(400, "Enter an API key for the first connection.")
+                    raise HTTPException(400, new_key)
             elif data.get("apiKey"):
                 key = text(data, "apiKey", 10, 512)
                 encrypted, hint = encrypt_secret(key, role), "••••" + key[-4:]
             elif old:
                 encrypted, hint = old["encrypted_key"], old["key_hint"]
-            elif provider == "openai_compatible" and is_private_endpoint(base_url):
+            elif is_private_endpoint(base_url or ""):
                 # Ollama, vLLM and similar servers on your own network often have no key.
                 encrypted, hint = encrypt_secret("not-needed", role), "no key"
             else:
-                raise HTTPException(400, "Enter an API key for the first connection.")
+                raise HTTPException(400, new_key)
             context_length = data.get('contextLength')
             reserve = data.get('reasoningTokenReserve',0)
             if context_length is not None and (isinstance(context_length,bool) or not isinstance(context_length,int) or context_length<4096):
@@ -429,6 +435,10 @@ async def dispatch(path: str, request: Request, response: Response):
             policy = data.get('dataCollection','deny')
             if policy not in {'deny','allow'}:
                 raise HTTPException(400,'Invalid provider data collection policy.')
+            if data.get('promptCache', 'auto') not in {'auto', 'off'}:
+                raise HTTPException(400, 'Prompt caching must be auto or off.')
+            if context_length is None and provider != 'openrouter':
+                context_length = await models.known_context(provider, base_url, model_id, decrypt_secret_set(encrypted, role)[0])
             try:
                 validate_candidate({"provider": provider, "base_url": base_url,
                                     "model_id": model_id, "context_length": context_length})
@@ -439,7 +449,8 @@ async def dispatch(path: str, request: Request, response: Response):
                 'p_config':{"provider": provider, "base_url": base_url,
                 "model_id": model_id, "max_output_tokens": max_output_tokens,
                 "encrypted_key": encrypted, "key_hint": hint,
-                'context_length':context_length,'reasoning_token_reserve':reserve,'data_collection':policy}})
+                'context_length':context_length,'reasoning_token_reserve':reserve,'data_collection':policy,
+                'prompt_cache': data.get('promptCache', 'auto')}})
             return {"ok": True}
     if parts[:2] == ["admin", "models"] and len(parts) >= 3:
         role = parts[2]

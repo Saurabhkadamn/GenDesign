@@ -51,13 +51,16 @@ class Studio:
         monkeypatch.setattr(db, "rpc", self.rpc)
         monkeypatch.setattr(db, "one", self.one)
         monkeypatch.setattr(db, "rest", self.nothing)
-        monkeypatch.setattr(models, "configuration", self.nothing)
+        monkeypatch.setattr(models, "configuration", self.configuration)
         monkeypatch.setattr(models, "turn", self.turn)
         monkeypatch.setattr(service, "run_cad", self.cad)
         monkeypatch.setattr(service, "keep", self.keep)
 
     async def nothing(self, *args, **kwargs):
         return []
+
+    async def configuration(self, role):
+        return {"model_id": "test"}
 
     async def one(self, table, query, required=True):
         return {"design_jobs": self.job, "designs": None}.get(table)
@@ -125,9 +128,15 @@ async def test_model_failure_is_told_to_the_user(monkeypatch):
 
     async def down(*args, **kwargs):
         raise models.ModelFailure("overloaded", "The model is busy.")
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
     monkeypatch.setattr(models, "turn", down)
+    monkeypatch.setattr(service.asyncio, "sleep", sleep)
     await service.drive("j")
-    assert s.finished["p_status"] == "failed" and s.finished["p_reply"] == "The model is busy."
+    assert waits == [20, 40, 60, 60]
+    assert s.finished["p_status"] == "failed" and s.finished["p_reply"] == "The model is busy. The design was not changed."
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
@@ -177,11 +186,12 @@ async def test_a_huge_picture_is_refused_with_advice(monkeypatch):
     assert "larger than 5 MB" in s.messages[-1]["content"]
 
 
-def test_old_tool_results_are_shortened_but_kept_in_order():
-    messages = [{"role": "system", "content": "s"}] + [{"role": "tool", "tool_call_id": str(i), "content": "x" * 900} for i in range(20)]
-    short = agent.trimmed(messages)
-    assert [m.get("tool_call_id") for m in short] == [m.get("tool_call_id") for m in messages]
-    assert len(short[1]["content"]) < 500 and len(short[-1]["content"]) == 900 and len(messages[1]["content"]) == 900
+@pytest.mark.parametrize("executor,value,seconds", [("local", "", 240), ("local", "1800", 1800), ("local", "x", 240),
+                                                    ("local", "999999", 7200), ("vercel", "1800", 240)])
+def test_only_a_private_server_may_give_cad_more_time(monkeypatch, executor, value, seconds):
+    monkeypatch.setenv("FORMA_CAD_SECONDS", value)
+    monkeypatch.setattr(service, "settings", lambda: type("S", (), {"executor": executor}))
+    assert service.cad_seconds() == seconds
 
 
 # ---- private worker folder -------------------------------------------------

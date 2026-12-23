@@ -589,6 +589,7 @@ class ModelConfigView(BaseModel):
     reasoning_token_reserve: int = 0
     data_collection: Literal['deny','allow'] = 'deny'
     qualification: dict = Field(default_factory=dict)
+    prompt_cache: Literal['auto', 'off'] = 'auto'
 
 
 class FrontendContracts(BaseModel):

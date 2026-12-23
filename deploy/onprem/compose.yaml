@@ -1,4 +1,4 @@
-# Forma on your own server. Read README.md in this folder first.
+# Shapevio on your own server. Read README.md in this folder first.
 name: forma
 services:
   database-setup:
@@ -17,6 +17,7 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
     security_opt: ["no-new-privileges:true"]
+    environment: { FORMA_CAD_SECONDS: "${FORMA_CAD_SECONDS:-240}" }
     mem_limit: ${CAD_MEMORY:-8g}
     pids_limit: 256
     healthcheck: { test: ["CMD", "test", "-s", "/work/runtime-version"], interval: 5s, retries: 24 }

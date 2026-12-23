@@ -66,3 +66,17 @@ describe.sequential('design studio database', () => {
     expect((await db.query('select current_number from public.designs')).rows).toEqual([{ current_number: 3 }]);
   });
 });
+
+describe('token use', () => {
+  it('is added up per model and hidden from browsers', async () => {
+    const job = randomUUID();
+    await db.query(`insert into public.design_jobs(id,project_id,owner_id,kind,status,environment,base_number,request,result)
+      select $1,project_id,owner_id,'chat','done','test',base_number,'{}','{"usage":{"model":"m","input":100,"cached":60,"written":20,"output":5,"cost":0.5}}'
+      from public.design_jobs limit 1`, [job]);
+    const rows = (await db.query<{ u: unknown }>('select public.studio_usage(30) u')).rows[0].u;
+    expect(rows).toEqual([{ model: 'm', chats: 1, input: 100, cached: 60, written: 20, output: 5, cost: 0.5 }]);
+    await db.exec('set role authenticated');
+    await expect(db.query('select public.studio_usage(30)')).rejects.toThrow('permission denied');
+    await db.exec('reset role');
+  });
+});

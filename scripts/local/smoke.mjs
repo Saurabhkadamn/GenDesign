@@ -314,6 +314,21 @@ function picturePng(size = 32) {
 }
 function startModel() {
   const seen = [];
+  // Counts like a caching provider: only text that is the same from the very start is reused.
+  let before = [];
+  const usageOf = (text) => {
+    const now = JSON.parse(text).messages.map((m) => JSON.stringify(m));
+    const same = now.findIndex((m, i) => m !== before[i]);
+    const size = (list) => Math.round(list.join('').length / 4);
+    const cached = size(now.slice(0, same < 0 ? now.length : same));
+    before = now;
+    return {
+      prompt_tokens: size(now),
+      completion_tokens: 1,
+      total_tokens: size(now) + 1,
+      prompt_tokens_details: { cached_tokens: cached },
+    };
+  };
   const server = createServer(async (request, response) => {
     let text = '';
     for await (const part of request) text += part;
@@ -348,7 +363,7 @@ function startModel() {
         object: 'chat.completion',
         model,
         created: 0,
-        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        usage: usageOf(text),
         choices: [
           {
             index: 0,
@@ -447,6 +462,12 @@ try {
     'chat builds and saves a machine',
     job.status === 'done' && state.number === 1 && state.report?.ok,
     `${job.seconds.toFixed(1)} s, ${job.result?.message ?? ''}`,
+  );
+  const used = job.result?.usage ?? {};
+  check(
+    'the chat reuses text the model already read',
+    used.cached > used.input / 2,
+    `${Math.round((100 * used.cached) / used.input)}% of ${used.input} tokens from cache`,
   );
   if (!state.report) throw new Error(seen.at(-1)?.results.at(-1)?.slice(0, 1500) ?? 'no design');
   check(

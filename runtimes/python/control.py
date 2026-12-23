@@ -158,6 +158,12 @@ def execute(operation, timeout, calculation_path, request_key=""):
     return receipt
 
 
+def longest() -> int:
+    """300 seconds, unless the owner of this server allows more. The design code cannot reach this setting."""
+    value = os.environ.get("FORMA_CAD_SECONDS", "")
+    return min(7200, max(300, int(value))) if value.isdigit() else 300
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["prepare", "execute", "cancel", "inspect", "read"])
@@ -188,7 +194,7 @@ def main():
         if args.request_key and result.get("requestKey") != args.request_key:
             raise ValueError("CAD receipt belongs to another operation")
     else:
-        result = execute(args.operation, min(300, max(1, args.timeout)), args.path,
+        result = execute(args.operation, min(longest(), max(1, args.timeout)), args.path,
                          args.request_key)
     print(json.dumps(result))
 

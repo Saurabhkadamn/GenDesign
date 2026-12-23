@@ -79,11 +79,23 @@ async def advance_studio(*, job_id: str, worker: str) -> str:
     return await step(job_id, worker)
 
 
+@wf.step(max_retries=1)
+async def release_studio(*, job_id: str) -> None:
+    from .studio.service import release
+    await release(job_id)
+
+
 @wf.workflow
 async def studio_workflow(*, job_id: str, worker: str) -> dict:
-    for _ in range(200):
-        if await advance_studio(job_id=job_id, worker=worker) == "done":
-            break
+    try:
+        for _ in range(200):
+            state = await advance_studio(job_id=job_id, worker=worker)
+            if state == "done":
+                break
+            if state.startswith("wait:"):
+                await workflow.sleep(f"{int(state[5:])} seconds")
+    except Exception:
+        await release_studio(job_id=job_id)
     return {"jobId": job_id}
 
 

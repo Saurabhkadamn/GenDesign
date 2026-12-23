@@ -1,10 +1,13 @@
 'use client';
 import { useRef, useState } from 'react';
+import { ArrowUp, LoaderCircle } from 'lucide-react';
+import { PRODUCT } from '@/lib/brand';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { freshId, read, RefPicker, show } from './feature-form';
 import { round, type Catalog, type Changes, type Job, type Json, type Model, type Operation, type Pick, type Report, type Status, type StudioState, type Study, type StudyResult, type Support } from './types';
 
 type Send = (operations: Operation[], message: string, preview?: boolean) => void;
+const short = (n: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 const WORD: Record<Status, string> = { passed: 'Pass', failed: 'Fail', not_checked: 'Not checked' };
 export const Mark = ({ status }: { status: Status }) => <span className={`st-mark ${status}`}>{WORD[status]}</span>;
 
@@ -30,7 +33,9 @@ export function ChangeList({ changes }: { changes: Changes }) {
   );
 }
 
-export function ChatPanel({ state, picks, busy, onSend }: { state: StudioState; picks: Pick[]; busy: boolean; onSend: (text: string) => void }) {
+const IDEAS = ['Bearing housing for a 40 mm shaft with a bolted cover', 'Sheet metal enclosure 300 × 200 × 80 mm with vents', 'Two-stage gearbox layout, ratio 12 to 1'];
+
+export function ChatPanel({ state, picks, busy, used, working, onSend }: { state: StudioState; picks: Pick[]; busy: boolean; used?: NonNullable<Job['result']>['usage']; working: string; onSend: (text: string) => void }) {
   const [text, setText] = useState('');
   const send = () => {
     if (!text.trim() || busy) return;
@@ -41,14 +46,17 @@ export function ChatPanel({ state, picks, busy, onSend }: { state: StudioState; 
     <div className="st-chat">
       <div className="st-messages" aria-live="polite">
         {!state.messages.length && <p className="st-muted">Describe the part or machine you want, or click geometry and say what to change. Every change is checked and can be undone.</p>}
+        {!state.messages.length && !state.number && <div className="st-ideas">{IDEAS.map((idea) => <button key={idea} onClick={() => setText(idea)}>{idea}</button>)}</div>}
         {state.messages.map((m) => <div key={m.id} className={`st-message ${m.role}`}>{m.role === 'assistant' ? <MessageResponse>{m.content}</MessageResponse> : m.content}</div>)}
+        {working && <div className="st-message assistant st-thinking"><LoaderCircle size={14} className="spin" />{working}…</div>}
       </div>
       {picks.length > 0 && <p className="st-muted">Sent with your message: {picks.map((p) => p.label).join('; ')}</p>}
       <form onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea rows={3} aria-label="Message" value={text} placeholder="Make the wall 4 mm and keep the screws long enough"
+        <textarea rows={3} aria-label="Message" value={text} placeholder={state.number ? 'Make the wall 4 mm and keep the screws long enough' : 'What should it do? Give the sizes you know.'}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <button className="primary-btn" disabled={busy || !text.trim()}>Send</button>
+        <button className="primary-btn" aria-label="Send" disabled={busy || !text.trim()}><ArrowUp size={16} /></button>
       </form>
+      {used && used.input > 0 && <p className="st-used">Last request: {short(used.input)} tokens read, {Math.round((100 * used.cached) / used.input)}% from cache, {short(used.output)} written</p>}
     </div>
   );
 }
@@ -230,7 +238,7 @@ export function FilesPanel({ state, catalog, exports, busy, onUpload, onUse, onE
         <div className="st-grid">{catalog.exports.map((f) => <label key={f} className="st-check"><input type="checkbox" checked={formats.includes(f)} onChange={(e) => setFormats(e.target.checked ? [...formats, f] : formats.filter((x) => x !== f))} /><span>{label[f] ?? f}</span></label>)}</div>
         <button className="primary-btn" disabled={busy || !formats.length || !state.report?.ok} onClick={() => onExport(formats)}>Make files</button>
         {exports?.result?.exports?.map((e) => <div key={e.name} className="st-row"><a href={exports.links?.[e.name]}>{e.name}</a><Mark status={e.ok ? 'passed' : 'failed'} /></div>)}
-        {exports && <p className="st-muted">“Pass” means Forma opened the finished file again and its size matched the design.</p>}
+        {exports && <p className="st-muted">“Pass” means {PRODUCT} opened the finished file again and its size matched the design.</p>}
       </section>
     </div>
   );

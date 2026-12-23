@@ -7,6 +7,7 @@ from langgraph.types import Command
 from vercel import workflow
 
 from .. import db, repository as repo
+from ..brand import PRODUCT
 from ..config import settings
 from ..contracts import TERMINAL
 from ..engine import OperationPending, Pause, ProviderDeferred
@@ -144,7 +145,7 @@ async def advance_graph(run_id: str, worker: str, resume: dict | None = None) ->
             if interrupts:
                 payload = interrupts[0].value if isinstance(interrupts[0].value, dict) else {}
                 await run_service.wait_for_input(run, worker,
-                    str(payload.get("message") or "Forma needs your input before continuing."))
+                    str(payload.get("message") or f"{PRODUCT} needs your input before continuing."))
                 return "waiting_input"
             if result.get("phase") == "done" or not snapshot.next:
                 if research:

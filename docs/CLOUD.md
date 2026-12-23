@@ -43,6 +43,15 @@ Keep `MODEL_ENCRYPTION_KEY` backed up. Rotating it requires re-encrypting saved 
 
 ## LangGraph and LangSmith
 
-LangGraph is the sole agent-state checkpoint owner. Vercel Workflow only schedules bounded transitions and exits at human interrupts. `SUPABASE_DATABASE_URL` is server-only and must reach the existing project's direct database or shared session pooler (port 5432). Forma converts a shared transaction-pooler URL on port 6543 to its session endpoint for checkpoints. Checkpoint batches use sequential statements in one transaction because LangGraph/Psycopg pipelined writes failed in hosted runs. Run `python -m forma_api.setup_checkpoints` once before cutover.
+LangGraph is the sole agent-state checkpoint owner. Vercel Workflow only schedules bounded transitions and exits at human interrupts. `SUPABASE_DATABASE_URL` is server-only and must reach the existing project's direct database or shared session pooler (port 5432). Shapevio converts a shared transaction-pooler URL on port 6543 to its session endpoint for checkpoints. Checkpoint batches use sequential statements in one transaction because LangGraph/Psycopg pipelined writes failed in hosted runs. Run `python -m forma_api.setup_checkpoints` once before cutover.
 
 LangSmith records graph transitions, sanitized prompts, model and tool metadata, token usage, cost and timings. Cookies, authorization headers, credentials and signed URLs are removed. Trace delivery failures cannot fail a design run. Rotate testing tokens before inviting other users or handling private designs.
+
+## Vercel limits that matter
+
+- The free Hobby plan is [only for non-commercial use](https://vercel.com/docs/plans/hobby) and stops a function after 300 seconds.
+  A paid product needs Pro, which [allows longer functions](https://vercel.com/docs/functions/limitations).
+- One Studio step (one model answer or one rebuild) must fit in that time. Large simulations may not. Run those on your own server
+  with [deploy/onprem](../deploy/onprem/README.md), where `FORMA_CAD_SECONDS` sets the limit (up to two hours).
+- If a server stops during a Studio job, the job is closed, the last working version is kept, and the project is free again.
+- Before the Studio works online: apply the newest migrations, then create a new CAD snapshot from `runtimes/python`.

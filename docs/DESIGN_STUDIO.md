@@ -1,7 +1,7 @@
 # Design Studio
 
 A design is a list of features, parameters, parts, rules and studies. People change it by chat, by clicking a face or
-edge, or in the feature tree. All three send the same edits, and Forma saves a version only when the whole design rebuilds.
+edge, or in the feature tree. All three send the same edits, and Shapevio saves a version only when the whole design rebuilds.
 
 ## Try it on your computer
 

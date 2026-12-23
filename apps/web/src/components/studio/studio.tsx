@@ -2,10 +2,14 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, LoaderCircle, Redo2, Undo2 } from 'lucide-react';
+import { ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
+import { BrandMark } from '../brand-mark';
+import { ThemeButton } from '../theme-button';
+import { CommandBar, FeatureIcon } from './commands';
 import { FeatureForm, freshId, read, show } from './feature-form';
 import { ChangeList, ChatPanel, ChecksPanel, FilesPanel, HistoryPanel, Mark, StudyPanel } from './panels';
+import { VIEWS, type ViewName } from './views';
 import { round, type Catalog, type Feature, type Job, type Operation, type Pick, type StudioState } from './types';
 import './studio.css';
 
@@ -29,6 +33,8 @@ export function Studio({ projectId }: { projectId: string }) {
   const [study, setStudy] = useState<Job | null>(null);
   const [exported, setExported] = useState<Job | null>(null);
   const [undone, setUndone] = useState<number[]>([]);
+  const [used, setUsed] = useState<NonNullable<Job['result']>['usage']>();
+  const [look, setLook] = useState<{ name: ViewName; turn: number }>({ name: 'iso', turn: 0 });
 
   const load = useCallback(async () => {
     const value = await api<StudioState>(base);
@@ -55,13 +61,13 @@ export function Studio({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!watching) return;
     let active = true, timer: ReturnType<typeof setTimeout>;
-    const look = async () => {
+    const check = async () => {
       try {
         const now = await api<Job>(`${base}/jobs/${watching}`);
         if (!active) return;
         if (now.status === 'queued' || now.status === 'running') {
           setJob(now);
-          timer = setTimeout(look, 700);
+          timer = setTimeout(check, 700);
           return;
         }
         if (now.status === 'failed') setNotice(now.result?.message ?? 'The step failed.');
@@ -75,14 +81,15 @@ export function Studio({ projectId }: { projectId: string }) {
           setStudy(null);
           setUndone([]);
         }
+        if (now.kind === 'chat') setUsed(now.result?.usage);
         await load();
       } catch (e) {
         if (!active) return;
         setNotice((e as Error).message);
-        timer = setTimeout(look, 3000);
+        timer = setTimeout(check, 3000);
       }
     };
-    void look();
+    void check();
     return () => {
       active = false;
       clearTimeout(timer);
@@ -135,12 +142,13 @@ export function Studio({ projectId }: { projectId: string }) {
     }
   };
   const status = (id: string) => (shown?.result?.report ?? report)?.features.find((f) => f.id === id);
-  const groups = Object.entries(catalog.features).reduce<Record<string, [string, string][]>>((all, [key, f]) => ({ ...all, [f.group]: [...(all[f.group] ?? []), [key, f.label]] }), {});
+  const add = (type: string) => setEditing({ isNew: true, feature: { id: freshId(type, model.features.map((f) => f.id)), type, inputs: {} } });
+  const empty = !model.features.length;
 
   return (
     <main className="studio">
       <header className="st-top">
-        <Link className="brand" href="/" aria-label="Back to projects"><span className="forma-symbol">f</span></Link>
+        <Link className="brand" href="/" aria-label="Back to projects"><BrandMark /></Link>
         <strong>{state.project.name}</strong>
         <span className="st-muted">{number ? `Version ${number}` : 'Empty design'}</span>
         <button className="subtle-btn" disabled={busy || !number} onClick={() => { setUndone([...undone, number]); void open(parent, false); }}><Undo2 size={15} />Undo</button>
@@ -153,29 +161,29 @@ export function Studio({ projectId }: { projectId: string }) {
           <span>Clashes <Mark status={report.interference.status} /></span>
           {report.checks.length > 0 && <span>Rules <Mark status={report.checks.some((c) => c.status === 'failed') ? 'failed' : report.checks.some((c) => c.status === 'not_checked') ? 'not_checked' : 'passed'} /></span>}
         </button>}
+        <ThemeButton />
       </header>
+      <CommandBar catalog={catalog} busy={busy} onAdd={add} />
       {notice && <div className="st-notice" role="alert">{notice}<button className="subtle-btn" onClick={() => setNotice('')}>Close</button></div>}
 
       <aside className="st-left" aria-label="Design">
         <section>
-          <div className="st-row"><h2>Feature tree</h2>
-            <select aria-label="Add a feature" value="" disabled={busy} onChange={(e) => setEditing({ isNew: true, feature: { id: freshId(e.target.value, model.features.map((f) => f.id)), type: e.target.value, inputs: {} } })}>
-              <option value="">Add…</option>{Object.entries(groups).map(([group, items]) => <optgroup key={group} label={group}>{items.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>)}</select></div>
+          <div className="st-row"><h2>Feature tree</h2><small className="st-muted">{model.features.length || ''}</small></div>
           <ol className="st-tree">
             {model.features.map((f, i) => {
               const now = status(f.id);
               return (
                 <li key={f.id} className={`${editing?.feature.id === f.id ? 'open' : ''} ${now?.status ?? ''}`} onMouseEnter={() => setGlow(f.id)} onMouseLeave={() => setGlow(null)}>
-                  <button className="st-name" title={now?.message ?? now?.warnings?.join(' ')} onClick={() => setEditing({ feature: f, isNew: false })}>{f.name || f.id}<small>{catalog.features[f.type].label}</small></button>
+                  <button className="st-name" title={now?.message ?? now?.warnings?.join(' ')} onClick={() => setEditing({ feature: f, isNew: false })}><FeatureIcon type={f.type} />{f.name || f.id}<small>{catalog.features[f.type].label}</small></button>
                   <button aria-label={f.suppressed ? 'Turn on' : 'Turn off'} title={f.suppressed ? 'Turn on' : 'Turn off'} disabled={busy} onClick={() => void edit([{ op: 'update_feature', id: f.id, suppressed: !f.suppressed }], `${f.suppressed ? 'Turned on' : 'Turned off'} ${f.name || f.id}`)}>{f.suppressed ? <EyeOff size={13} /> : <Eye size={13} />}</button>
-                  <button aria-label="Move up" title="Move up" disabled={busy || !i} onClick={() => void edit([{ op: 'move_feature', id: f.id, after: i > 1 ? model.features[i - 2].id : '' }], `Moved ${f.name || f.id}`)}>↑</button>
-                  <button aria-label="Delete" title="Delete" disabled={busy} onClick={() => void edit([{ op: 'remove_feature', id: f.id }], `Deleted ${f.name || f.id}`)}>×</button>
+                  <button aria-label="Move up" title="Move up" disabled={busy || !i} onClick={() => void edit([{ op: 'move_feature', id: f.id, after: i > 1 ? model.features[i - 2].id : '' }], `Moved ${f.name || f.id}`)}><ChevronUp size={13} /></button>
+                  <button aria-label="Delete" title="Delete" disabled={busy} onClick={() => void edit([{ op: 'remove_feature', id: f.id }], `Deleted ${f.name || f.id}`)}><Trash2 size={13} /></button>
                   {now?.status === 'error' && <p className="st-alert">{now.message}</p>}
                 </li>
               );
             })}
           </ol>
-          {!model.features.length && <p className="st-muted">Ask in the chat, add a feature, or upload an existing design.</p>}
+          {empty && <p className="st-muted">The steps that build your design appear here.</p>}
         </section>
         <section>
           <div className="st-row"><h2>Parameters</h2><button className="subtle-btn" disabled={busy} onClick={() => { const name = window.prompt('Name of the new parameter, for example wall_thickness'); if (name) void edit([{ op: 'set_parameter', parameter: { name: name.trim(), value: 10 } }], `Added ${name}`); }}>Add</button></div>
@@ -206,9 +214,17 @@ export function Studio({ projectId }: { projectId: string }) {
       </aside>
 
       <section className="st-view" aria-label="3D view">
-        <StudioViewer view={shown?.links ?? state.view} study={study?.links?.['study-view.json']} onCloseStudy={() => setStudy(null)} version={`${projectId}`} hidden={hidden} picks={shown ? [] : picks} glow={glow} mode={mode}
+        <StudioViewer view={shown?.links ?? state.view} study={study?.links?.['study-view.json']} onCloseStudy={() => setStudy(null)} version={`${projectId}`} hidden={hidden} picks={shown ? [] : picks} glow={glow} mode={mode} look={look}
           onClear={() => setPicks([])} onPick={(pick, add) => { if (!shown) setPicks((all) => { const rest = all.filter((p) => !(p.instance === pick.instance && p.target === pick.target && p.index === pick.index)); return add ? (rest.length === all.length ? [...all, pick] : rest) : [pick]; }); }} />
-        {!study && <div className="st-pick" role="group" aria-label="What a click selects">{(['face', 'edge'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'face' ? 'Faces' : 'Edges'}</button>)}</div>}
+        {empty && !shown && (
+          <div className="st-start">
+            <h2>Start a design</h2>
+            <p>Describe it in the chat, pick a command above, or open a file you already have.</p>
+            <div className="st-actions"><button className="primary-btn" onClick={() => { setTab('chat'); setEditing(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.st-chat textarea')?.focus()); }}>Describe it</button><button className="export-btn" onClick={() => { setEditing(null); setTab('files'); }}>Open a file</button></div>
+          </div>
+        )}
+        {!study && !empty && <div className="st-pick" role="group" aria-label="What a click selects">{(['face', 'edge'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'face' ? 'Faces' : 'Edges'}</button>)}</div>}
+        {!empty && <div className="st-views" role="group" aria-label="View direction">{(Object.keys(VIEWS) as ViewName[]).map((name) => <button key={name} onClick={() => setLook({ name, turn: look.turn + 1 })}>{VIEWS[name].label}</button>)}</div>}
         {picks.length > 0 && !study && !shown && (
           <div className="st-picked">{picks.length === 1 ? picks[0].label : `${picks.length} selected`}
             {picks.length === 1 && model.features.some((f) => f.id === picks[0].feature) && <button className="subtle-btn" onClick={() => setEditing({ isNew: false, feature: model.features.find((f) => f.id === picks[0].feature)! })}>Edit {model.features.find((f) => f.id === picks[0].feature)!.name || picks[0].feature}</button>}
@@ -229,7 +245,7 @@ export function Studio({ projectId }: { projectId: string }) {
           <>
             <div className="st-tabs" role="tablist">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((key) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{TABS[key]}</button>)}</div>
             <div className="st-panel" role="tabpanel">
-              {tab === 'chat' && <ChatPanel state={state} picks={picks} busy={busy} onSend={(message) => { setState({ ...state, messages: [...state.messages, { id: -1, role: 'user', content: message }] }); void run('chat', { base: number, message, selection: picks.map(({ instance, body, target, feature, ref }) => ({ instance, body, target, feature, ref })) }, 'chat').then((ok) => { if (!ok) void load(); }); }} />}
+              {tab === 'chat' && <ChatPanel state={state} picks={picks} busy={busy} used={used} working={job?.kind === 'chat' ? job.progress || 'Thinking' : ''} onSend={(message) => { setState({ ...state, messages: [...state.messages, { id: -1, role: 'user', content: message }] }); void run('chat', { base: number, message, selection: picks.map(({ instance, body, target, feature, ref }) => ({ instance, body, target, feature, ref })) }, 'chat').then((ok) => { if (!ok) void load(); }); }} />}
               {tab === 'checks' && <ChecksPanel model={model} report={report} busy={busy} onSend={edit} />}
               {tab === 'study' && <StudyPanel state={state} picks={picks} busy={busy} onSend={edit} onRun={(id) => void run('simulate', { base: number, study: id }, 'simulate')}
                 onView={(item) => void api<Job>(`${base}/jobs/${item.id}`).then(setStudy, (e: Error) => setNotice(e.message))} />}

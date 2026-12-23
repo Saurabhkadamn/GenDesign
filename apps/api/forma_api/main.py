@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from . import db
 from .api import router
+from .brand import PRODUCT
 from .config import settings
 from .studio.routes import router as studio_router
 from .models import ModelFailure
@@ -23,7 +24,7 @@ async def lifespan(app):
     await db.close_client()
 
 
-app = FastAPI(title="Forma API", version="0.3.0", lifespan=lifespan,
+app = FastAPI(title=f"{PRODUCT} API", version="0.3.0", lifespan=lifespan,
               docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 

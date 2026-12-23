@@ -1,7 +1,8 @@
+import { BrandMark } from '@/components/brand-mark';
 export default function Loading() {
   return (
     <div className="loading-page">
-      <div className="forma-symbol">f</div>
+      <BrandMark />
       <p>Opening your workspace…</p>
     </div>
   );

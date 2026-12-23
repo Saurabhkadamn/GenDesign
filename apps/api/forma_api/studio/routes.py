@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db, repository as repo
+from ..brand import PRODUCT
 from ..security import require_profile, same_origin
 from . import model as rules, service
 
@@ -83,7 +84,10 @@ async def read(project_id: str, request: Request, response: Response):
     messages = await db.rest("design_messages", params={"project_id": f"eq.{key}", "order": "id.desc", "limit": "100"})
     files = await db.rest("design_files", params={"project_id": f"eq.{key}", "order": "created_at.desc", "limit": "100"})
     jobs = await db.rest("design_jobs", params={"project_id": f"eq.{key}", "order": "created_at.desc", "limit": "30",
-                                                "select": "id,kind,status,progress,base_number,request,result,created_at"})
+                                                "select": "id,kind,status,progress,base_number,request,result,created_at,updated_at"})
+    for stale in [j for j in jobs if j["status"] in ("queued", "running") and service.abandoned(j)]:
+        await service.release(stale["id"])
+        return await read(project_id, request, response)
     view = {name: await service.sign(revision["files"][name]) for name in ("preview.glb", "topology.json")
             if name in revision["files"]}
     return {"project": {"id": key, "name": project["name"]}, "number": revision["number"], "model": revision["model"],
@@ -131,7 +135,7 @@ async def add_file(project_id: str, data: Upload, request: Request, response: Re
     project, _ = await enter(project_id, request, response, write=True)
     suffix = PurePosixPath(data.name.replace("\\", "/")).suffix.lower()
     if suffix not in OPENS:
-        raise HTTPException(415, f"Forma cannot open {suffix or 'this file'} directly. In the program that made it, save the "
+        raise HTTPException(415, f"{PRODUCT} cannot open {suffix or 'this file'} directly. In the program that made it, save the "
                                  "part as STEP (3D) or DXF (2D), then upload that file.")
     return await service.upload_ticket(project["id"], PurePosixPath(data.name.replace("\\", "/")).name, data.bytes, suffix)
 

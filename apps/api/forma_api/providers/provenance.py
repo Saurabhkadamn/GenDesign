@@ -28,7 +28,9 @@ def require_qualified_identity(config: dict, result: dict) -> dict:
     provenance = result.get("provenance") or {}
     requested = provenance.get("requestedModel")
     resolved = provenance.get("resolvedModel")
-    if not requested or requested != resolved:
+    from .capabilities import same_model
+    tested = config["qualification"].get("resolvedModel")
+    if not requested or not (same_model(requested, resolved) or (resolved and resolved == tested)):
         from .openrouter import ModelFailure
 
         raise ModelFailure(

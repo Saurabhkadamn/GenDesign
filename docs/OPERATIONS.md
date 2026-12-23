@@ -1,4 +1,4 @@
-# Operating Forma
+# Operating Shapevio
 
 This page is about the hosted version. For your own server see [deploy/onprem](../deploy/onprem/README.md). The hosted version uses Python/FastAPI under Vercel Services, Vercel Sandbox for CAD, hosted Supabase for application and LangGraph state, and LangSmith for tracing. Docker is not required. See [CLOUD.md](CLOUD.md) for the current runbook.
 
@@ -9,10 +9,10 @@ This page is about the hosted version. For your own server see [deploy/onprem](.
 3. Create the administrator with `deploy/onprem/create_admin.py`. It asks for the password and hides it.
 4. Create the pinned runtime snapshot with `npm run runtime:snapshot`. This consumes sandbox resources; run it deliberately.
 5. Configure the snapshot ID and runtime version on the web deployment.
-6. Sign in, enter an OpenRouter model ID and key, run the connection test, and activate the configuration.
+6. Sign in, choose a model service, enter a model name and key ([MODELS.md](MODELS.md)), run the connection test, and activate the configuration.
 7. Run a complete real session before inviting a tester: part → dimensional edit → nested assembly → calculation → export → restore.
 
-The model field accepts any OpenRouter model ID, paid or free. Save, test the exact model's tool calling, and activate it deliberately; Forma never substitutes another model. `OPENROUTER_FREE_ONLY=false` is configured for the current deployment.
+The model field accepts any OpenRouter model ID, paid or free. Save, test the exact model's tool calling, and activate it deliberately; Shapevio never substitutes another model. `OPENROUTER_FREE_ONLY=false` is configured for the current deployment.
 
 Owner-authorized testing exception: the deployed instance has `OPENROUTER_NEMOTRON_TESTING=true`. The exact `nvidia/nemotron-3-ultra-550b-a55b:free` endpoint may log prompts; use synthetic designs. The coordinator's `deepseek/deepseek-v4-flash-0731` connection has also passed a structured tool check and is active. Turn the testing exception off before using private designs.
 

@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { startStack } from './stack.mjs';
 
@@ -30,6 +31,19 @@ const ports = {
   api: Number(process.env.FORMA_API_PORT ?? 8000),
   web: Number(process.env.PORT ?? 3000),
 };
+
+// Two copies must never open the same database, so look before touching it.
+for (const port of Object.values(ports))
+  await new Promise((resolve) => {
+    const probe = createServer();
+    probe.once('error', () => {
+      console.error(
+        `Port ${port} is already used. Another copy may be running. Stop it first, then start again.`,
+      );
+      process.exit(1);
+    });
+    probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+  });
 
 const keyFile = path.join(folder, 'keys.json'),
   accountFile = path.join(folder, 'account.json');
@@ -111,4 +125,4 @@ async function stop(code = 0) {
 }
 process.on('SIGINT', () => stop());
 process.on('SIGTERM', () => stop());
-console.log(`\nForma: http://127.0.0.1:${ports.web}\nYour sign-in is in ${accountFile}\n`);
+console.log(`\nShapevio: http://127.0.0.1:${ports.web}\nYour sign-in is in ${accountFile}\n`);

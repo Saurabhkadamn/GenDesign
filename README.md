@@ -1,14 +1,14 @@
-# Forma
+# Shapevio
 
 **[Open the live app](https://forma-cad-eosin.vercel.app/)** · [Project architecture and current limitations](docs/CLOUD_VERIFICATION.md)
 
-Forma is an experimental CAD copilot. You describe a part or assembly in chat; it can ask for missing information, perform a preliminary engineering calculation when needed, generate Python CAD source, build it in an isolated sandbox, and return a 3D preview with downloadable design files. You can continue the conversation to request edits. The engineer remains responsible for reviewing dimensions, fit, strength, and manufacturability before using a design.
+Shapevio (earlier called Forma) is an experimental CAD copilot. You describe a part or assembly in chat; it can ask for missing information, perform a preliminary engineering calculation when needed, generate Python CAD source, build it in an isolated sandbox, and return a 3D preview with downloadable design files. You can continue the conversation to request edits. The engineer remains responsible for reviewing dimensions, fit, strength, and manufacturability before using a design.
 
 ## Try the hosted app
 
 This is a shared testing workspace: other visitors can see its projects, so **do not enter private designs or personal information**. The demo is limited to six new design runs in a rolling 24-hour period and three follow-ups per run to bound cloud/model usage.
 
-1. Open the [live Forma workspace](https://forma-cad-eosin.vercel.app/) and sign in with the reviewer account below.
+1. Open the [live Shapevio workspace](https://forma-cad-eosin.vercel.app/) and sign in with the reviewer account below.
 2. Create a project and ask for a simple part, for example: “Create an 80 × 50 × 6 mm mounting plate with four Ø6 mm through-holes at X = ±30 mm and Y = ±15 mm, and R3 outer corners.”
 3. Watch the run activity, inspect the 3D preview and files, then request an edit in the same chat. Download the STEP or GLB file if the run publishes one.
 
@@ -19,10 +19,10 @@ If the shared run allowance has been used, try later or [contact the maintainer]
 ## Design Studio
 
 The Studio adds an editable feature tree, click-to-edit 3D view, design rules, simulation, and import and export. See
-[what it does and its limits](docs/DESIGN_STUDIO.md). To run Forma on your own server with your own AI model, see
+[what it does and its limits](docs/DESIGN_STUDIO.md). To run Shapevio on your own server with your own AI model, see
 [deploy/onprem](deploy/onprem/README.md).
 
-## How Forma is built
+## How Shapevio is built
 
 | Layer | Responsibility |
 | --- | --- |

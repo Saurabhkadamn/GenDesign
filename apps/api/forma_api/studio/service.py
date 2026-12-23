@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import logging
 import mimetypes
+import os
 from uuid import uuid4
 
 from .. import db
@@ -16,7 +17,15 @@ from ..execution import ExecutionFailure, SandboxExpired, executor
 from . import model as rules
 
 log = logging.getLogger("forma.studio")
-CAD_SECONDS = 240
+
+
+def cad_seconds() -> int:
+    """Time for one rebuild, export or simulation. A hosted function must end within 300 seconds; your own server may take longer."""
+    try:
+        wanted = int(os.getenv("FORMA_CAD_SECONDS") or 240)
+    except ValueError:
+        wanted = 240
+    return min(max(wanted, 60), 7200) if settings().executor == "local" else 240
 TYPES = {"glb": "model/gltf-binary", "json": "application/json", "step": "model/step", "stl": "model/stl", "3mf": "model/3mf"}
 _tasks: dict[str, asyncio.Task] = {}
 
@@ -76,7 +85,7 @@ async def run_cad(job, request, files=()):
             await db.update("designs", {"sandbox": name}, project_id=project_id)
         try:
             await ex.stage(name, staged)
-            receipt = await ex.execute(name, "studio", CAD_SECONDS)
+            receipt = await ex.execute(name, "studio", cad_seconds())
             break
         except SandboxExpired:
             name = None
@@ -151,8 +160,9 @@ async def launch(job_id):
 async def drive(job_id, worker=None):
     """In-process scheduler for private servers. Hosted runs use Vercel Workflow."""
     worker = worker or uuid4().hex
-    while await advance(job_id, worker) == "next":
-        pass
+    while (now := await advance(job_id, worker)) != "done":
+        if now.startswith("wait:"):
+            await asyncio.sleep(int(now[5:]))
 
 
 async def resume_after_restart():
@@ -182,20 +192,49 @@ async def advance(job_id, worker):
     except Exception as exc:
         from ..models import ModelFailure
         if isinstance(exc, ModelFailure):
-            outcome = failed(str(exc))
+            outcome = stopped(job, str(exc))
         else:
             log.exception("studio_job_failed")
-            outcome = failed("The job stopped because of an internal error. The design was not changed.")
+            outcome = stopped(job, "The job stopped because of an internal error.")
     if outcome.get("state") is not None:
         saved = await db.rpc("save_design_job", {"p_job": job_id, "p_worker": worker, "p_state": outcome["state"],
                                                  "p_progress": outcome.get("progress")})
-        return "next" if saved else "done"
+        return "done" if not saved else f"wait:{int(outcome['wait'])}" if outcome.get("wait") else "next"
+    await finish(job, worker, outcome)
+    return "done"
+
+
+async def finish(job, worker, outcome):
     reply = outcome.get("reply")
     if job["kind"] == "chat" and outcome["status"] == "failed":
         reply = outcome["result"]["message"]
-    await db.rpc("finish_design_job", {"p_job": job_id, "p_worker": worker, "p_status": outcome["status"],
+    await db.rpc("finish_design_job", {"p_job": job["id"], "p_worker": worker, "p_status": outcome["status"],
                                        "p_result": outcome["result"], "p_revision": outcome.get("revision"), "p_reply": reply})
-    return "done"
+
+
+def stopped(job, reason):
+    from .agent import rescued
+    outcome = rescued(job["state"], reason) if job["kind"] == "chat" else None
+    usage = job["state"].get("usage")
+    return outcome or failed(f"{reason} The design was not changed.", **({"usage": usage} if usage else {}))
+
+
+def abandoned(job):
+    """Every step reports within six minutes, so after eight nobody is working on it."""
+    if job["id"] in _tasks:
+        return False
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromisoformat(job["updated_at"].replace("Z", "+00:00")) < datetime.now(timezone.utc) - timedelta(minutes=8)
+
+
+async def release(job_id):
+    """End a job whose host stopped, so the project is never locked by it."""
+    job = await db.one("design_jobs", {"id": f"eq.{job_id}"})
+    if job["status"] == "queued":
+        await db.rest("design_jobs", "PATCH", params={"id": f"eq.{job_id}", "status": "eq.queued"},
+                      body={"status": "failed", "result": {"message": "The job could not be started. Try again."}})
+    elif job["status"] == "running":
+        await finish(job, job["worker"], stopped(job, "The server stopped during this job."))
 
 
 def failed(message, **extra):

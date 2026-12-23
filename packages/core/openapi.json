@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Forma API",
+    "title": "Shapevio API",
     "version": "0.3.0"
   },
   "paths": {
@@ -2569,6 +2569,15 @@
             "additionalProperties": true,
             "title": "Qualification",
             "type": "object"
+          },
+          "prompt_cache": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "off"
+            ],
+            "title": "Prompt Cache",
+            "type": "string"
           }
         },
         "required": [

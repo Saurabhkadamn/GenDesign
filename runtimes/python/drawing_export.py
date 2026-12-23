@@ -783,7 +783,7 @@ def pdf_export(sheet, path):
     width, height = sheet["widthMm"], sheet["heightMm"]
     document = canvas.Canvas(str(path), pagesize=(width * mm, height * mm), invariant=1)
     document.setTitle(sheet["title"])
-    document.setAuthor("Forma")
+    document.setAuthor("Shapevio")
     document.scale(mm, mm)
     document.setLineWidth(0.25)
     for p in sheet["primitives"]:

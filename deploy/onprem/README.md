@@ -1,6 +1,6 @@
-# Forma on your own server
+# Shapevio on your own server
 
-Designs, files, simulations and AI requests stay on your network. Nothing is sent to the makers of Forma.
+Designs, files, simulations and AI requests stay on your network. Nothing is sent to the makers of Shapevio.
 
 > **Status:** the programs in this package are tested one by one, and the whole flow is tested on Windows without
 > containers (`npm run local`, then `node scripts/local/smoke.mjs`). **The container files here have not been built or
@@ -34,7 +34,7 @@ No internet on the server? Build elsewhere, then move the images with `docker sa
 
 ## Connect your own AI model
 
-Sign in as administrator, open Settings, Models, and choose **OpenAI-compatible**. Any server with that interface and tool
+Sign in as administrator, open Settings, Models, and choose your server under **Your own server**. Any server with that interface and tool
 calling works, for example vLLM, Ollama or LM Studio.
 
 - Base URL: for example `http://ollama:11434/v1`
@@ -42,7 +42,7 @@ calling works, for example vLLM, Ollama or LM Studio.
 - Plain `http` is accepted only for hosts in `FORMA_PRIVATE_MODEL_HOSTS`; every other address must use `https`
 - Press **Test**, then **Activate**. The test checks that the model can call tools
 
-Small models make more mistakes. Forma never saves a design that does not rebuild, but a weak model may give up more often.
+Small models make more mistakes. Shapevio never saves a design that does not rebuild, but a weak model may give up more often.
 
 ## Operate
 

@@ -14,6 +14,7 @@ from langgraph.types import interrupt
 from pydantic import Field, ValidationError, field_validator
 
 from .. import db, models, repository as repo
+from ..brand import PRODUCT
 from ..contracts import AppSettings, Contract, Manifest, Requirement, SafeId, Snapshot, SourcePath, Vector, safe_path
 from ..engine import (Pause, OperationPending, build_candidate, build_error,
                       destroy_sandboxes, execute_tool, operation, reject_candidate,
@@ -1046,7 +1047,7 @@ Web search is available only when current external engineering facts are necessa
                           else "cad" if design_work_requested(state["original_request"])
                           else "answer")
         value = Triage(route=fallback_route,
-            remarks=["The model triage response was malformed; Forma preserved the request and used deterministic routing."],
+            remarks=[f"The model triage response was malformed; {PRODUCT} preserved the request and used deterministic routing."],
             assumptions=["No numeric requirement was invented; unsupported checks remain unverified."])
         usage = {"model_calls": state.get("model_calls", 0),
                  "search_count": state.get("search_count", 0)}
@@ -2857,7 +2858,7 @@ async def cad_replan(state: AgentState) -> dict:
     repair = state.get("cad_contract_repair") or {}
     progress = {**(state.get("cad_observation_progress") or {}), "repeats": 0,
                 "repeatDecisions": 0, "lastRepeatedDecision": None, "windowSeen": {}}
-    await repo.event(state["run_id"], "Forma is re-planning the failed step using saved source and failure evidence.", stage="cad")
+    await repo.event(state["run_id"], f"{PRODUCT} is re-planning the failed step using saved source and failure evidence.", stage="cad")
     return {**update, "phase": "cad_session", "recovery_plan": {**plan, "candidateHash": digest(snapshot)},
             "repairs": 0, "cad_invalid_tool_attempts": 0, "cad_edits_since_build": 0,
             "cad_recovery_build_required": False,

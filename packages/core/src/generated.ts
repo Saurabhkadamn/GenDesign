@@ -1079,6 +1079,12 @@ export interface components {
             qualification?: {
                 [key: string]: unknown;
             };
+            /**
+             * Prompt Cache
+             * @default auto
+             * @enum {string}
+             */
+            prompt_cache: "auto" | "off";
         };
         /** ModelOption */
         ModelOption: {

@@ -17,8 +17,10 @@ import httpx
 from langsmith import traceable
 
 from .. import db
+from ..brand import PRODUCT
 from ..config import settings
 from ..tracing import sanitize
+from . import caching
 from .openrouter import ModelFailure, _recover_text_tool_call, _tool_protocol_retry_result
 from .cooldown import with_cooldown
 
@@ -113,7 +115,7 @@ def _failure(status: int, body: str, *, secret: str = "") -> ModelFailure:
     if status in (400, 413, 422) and _is_context_overflow({"status": status, "body": body}):
         return ModelFailure(
             "context_overflow",
-            "The model rejected the prompt as larger than its context window. Forma can retry with less dialogue while preserving the authoritative request.",
+            f"The model rejected the prompt as larger than its context window. {PRODUCT} can retry with less dialogue while preserving the authoritative request.",
             diagnostic, status_code=status,
         )
     if status in (401, 403):
@@ -132,6 +134,9 @@ def _failure(status: int, body: str, *, secret: str = "") -> ModelFailure:
             diagnostic,
             status_code=status,
         )
+    if status == 429 and "insufficient_quota" in lower:
+        return ModelFailure("quota", "The provider account has no credit left. Add credit there, or choose another connection.",
+                            diagnostic, status_code=status)
     if status == 429:
         return ModelFailure("rate_limit", "The provider is rate-limited. Wait before continuing.", diagnostic, status_code=status)
     if status >= 500 and any(word in lower for word in ("overload", "capacity", "unavailable")):
@@ -184,6 +189,24 @@ def _is_token_limit_rejection(raw: dict) -> bool:
         "max_tokens", "max_completion_tokens", "max_output_tokens", "token limit",
         "maximum output tokens", "completion token limit",
     ))
+
+
+_quirks: dict[tuple[str, str], set[str]] = {}
+
+
+def _quirk(raw: dict) -> str | None:
+    """Which common request field this model refused, if any."""
+    body = str(raw.get("body", "")).lower()
+    if raw.get("status") not in (400, 422):
+        return None
+    if "max_completion_tokens" in body and "max_tokens" in body.replace("max_completion_tokens", ""):
+        return "max_completion_tokens"
+    return "no_sampling" if "temperature" in body or "top_p" in body else None
+
+
+def _is_openai_host(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "api.openai.com" or host.endswith((".openai.azure.com", ".services.ai.azure.com"))
 
 
 def _is_context_overflow(raw: dict) -> bool:
@@ -356,16 +379,18 @@ def _trace_inputs(inputs: dict) -> dict:
 @traceable(name="OpenAI-compatible chat", run_type="llm", process_inputs=_trace_inputs)
 async def _chat(*, api_key: str, url: str, model_id: str, messages: list[dict], tools: list[dict], output_tokens: int,
                 extra_body: dict, tool_choice: str, stream: bool, reasoning_effort: str | None,
-                temperature: float, top_p: float | None):
+                temperature: float, top_p: float | None, quirks: frozenset = frozenset()):
     from .tool_history import normalized_tool_history
 
     try:
         replay_messages = normalized_tool_history(messages)
     except ValueError as exc:
         raise ModelFailure("tool_protocol", str(exc)) from exc
-    payload = {"model": model_id, "messages": replay_messages, "temperature": temperature,
-               "max_tokens": output_tokens, "stream": stream}
-    if top_p is not None:
+    payload = {"model": model_id, "messages": replay_messages, "stream": stream,
+               "max_completion_tokens" if "max_completion_tokens" in quirks else "max_tokens": output_tokens}
+    if "no_sampling" not in quirks:
+        payload["temperature"] = temperature
+    if top_p is not None and "no_sampling" not in quirks:
         payload["top_p"] = top_p
     if tools:
         payload["tools"] = tools
@@ -463,7 +488,7 @@ def _merge_stream(events: list[dict]) -> dict:
 async def _turn_once(config: dict, messages: list[dict], tools: list[dict], *, max_tokens: int | None = None,
                      web_search=False, max_searches=0):
     if web_search and max_searches > 0:
-        raise ModelFailure("capability", "This OpenAI-compatible provider does not advertise Forma web search. Use OpenRouter for engineering web research.")
+        raise ModelFailure("capability", "This OpenAI-compatible provider does not offer web search here. Use OpenRouter for engineering web research.")
     url = base_url(config)
     output_tokens = _output_tokens(max_tokens, config.get("max_output_tokens"))
     tool_choice = _tool_choice(config, tools)
@@ -471,17 +496,32 @@ async def _turn_once(config: dict, messages: list[dict], tools: list[dict], *, m
     extra_body = _extra_body(config, output_tokens, tools)
     reasoning_effort = _reasoning_effort(config)
     temperature, top_p = _sampling(config)
+    messages = caching.marked(config, messages)
+    if caching.enabled(config) and config.get("cache_session") and _is_openai_host(url):
+        extra_body.setdefault("prompt_cache_key", config["cache_session"])
+    known = _quirks.setdefault((url, config["model_id"]), set())
     try:
         await _pace_request(config)
         raw = await _chat(api_key=config["api_key"], url=url, model_id=config["model_id"], messages=messages,
                           tools=tools, output_tokens=output_tokens, extra_body=extra_body,
                           tool_choice=tool_choice, stream=stream, reasoning_effort=reasoning_effort,
-                          temperature=temperature, top_p=top_p,
+                          temperature=temperature, top_p=top_p, quirks=frozenset(known),
                           langsmith_extra={"metadata": {
                               "ls_provider": config.get("provider", "openai_compatible"),
                               "ls_model_name": config["model_id"], "base_url": url,
                               "max_output_tokens": output_tokens, "stream": stream,
                               "reasoning_effort": reasoning_effort}})
+        while (quirk := _quirk(raw)) and quirk not in known:
+            # Models differ in small ways. Read the refusal once and remember it.
+            known.add(quirk)
+            await _pace_request(config)
+            raw = await _chat(api_key=config["api_key"], url=url, model_id=config["model_id"], messages=messages,
+                              tools=tools, output_tokens=output_tokens, extra_body=extra_body,
+                              tool_choice=tool_choice, stream=stream, reasoning_effort=reasoning_effort,
+                              temperature=temperature, top_p=top_p, quirks=frozenset(known),
+                              langsmith_extra={"metadata": {
+                                  "ls_provider": config.get("provider", "openai_compatible"),
+                                  "ls_model_name": config["model_id"], "base_url": url, "adapted": quirk}})
         requested_output_tokens = output_tokens
         fallback_budgets = (_lower_token_budgets(output_tokens)
                             if _is_token_limit_rejection(raw) and not _is_context_overflow(raw) else ())
@@ -492,7 +532,7 @@ async def _turn_once(config: dict, messages: list[dict], tools: list[dict], *, m
             raw = await _chat(api_key=config["api_key"], url=url, model_id=config["model_id"], messages=messages,
                               tools=tools, output_tokens=output_tokens, extra_body=extra_body,
                               tool_choice=tool_choice, stream=stream, reasoning_effort=reasoning_effort,
-                              temperature=temperature, top_p=top_p,
+                              temperature=temperature, top_p=top_p, quirks=frozenset(known),
                               langsmith_extra={"metadata": {
                                   "ls_provider": config.get("provider", "openai_compatible"),
                                   "ls_model_name": config["model_id"], "base_url": url,
@@ -510,7 +550,7 @@ async def _turn_once(config: dict, messages: list[dict], tools: list[dict], *, m
             raw = await _chat(api_key=config["api_key"], url=url, model_id=config["model_id"], messages=messages,
                               tools=tools, output_tokens=output_tokens, extra_body=extra_body,
                               tool_choice="auto", stream=stream, reasoning_effort=reasoning_effort,
-                              temperature=temperature, top_p=top_p,
+                              temperature=temperature, top_p=top_p, quirks=frozenset(known),
                               langsmith_extra={"metadata": {
                                   "ls_provider": config.get("provider", "openai_compatible"),
                                   "ls_model_name": config["model_id"], "base_url": url,
@@ -567,7 +607,7 @@ async def _turn_once(config: dict, messages: list[dict], tools: list[dict], *, m
             reasoning = extra_body.get("reasoning")
             provenance["recoveryReasoningEffort"] = reasoning.get("effort") if isinstance(reasoning, dict) else None
         return {"provenance": provenance, "message": safe_message, "calls": calls,
-                "inputTokens": usage.get("prompt_tokens", 0), "outputTokens": usage.get("completion_tokens", 0),
+                **caching.counts(usage),
                 "cost": usage.get("cost"), "webSearchRequests": 0}
     except ModelFailure:
         raise

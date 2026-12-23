@@ -289,9 +289,17 @@ describe.sequential('v4 ownership and truthful state', () => {
     const activate = () => db.query<{ok:boolean}>(
       "select public.activate_model_candidate('engineering',1) ok");
     expect((await activate()).rows[0].ok).toBe(false);
-    await db.query(`update public.model_config_candidates
-      set qualification=jsonb_set(qualification,'{resolvedModel}','"vendor/pinned"')
-      where role='engineering'`);
+    // A dated release, or a name chosen on a company gateway, is recorded with the rule that allowed it.
+    await db.query(`update public.model_config_candidates set provider='anthropic',prompt_cache='off',
+      qualification=qualification||'{"resolvedModel":"vendor/pinned-20261101","nameRule":"release"}' where role='engineering'`);
+    expect((await activate()).rows[0].ok).toBe(true);
+    expect((await db.query("select provider,prompt_cache from public.model_configs where role='engineering'")).rows[0])
+      .toEqual({ provider: 'anthropic', prompt_cache: 'off' });
+    await db.query(`insert into public.model_config_candidates
+      (role, provider, model_id, encrypted_key, key_hint, version, tested_at, qualification)
+      values ('engineering', 'openrouter', 'vendor/pinned', 'encrypted-test-value', 'test', 1, now(),
+        '{"protocol":"multi_turn_tools_v1","identityStable":true,
+          "requestedModel":"vendor/pinned","resolvedModel":"vendor/pinned"}')`);
     expect((await activate()).rows[0].ok).toBe(true);
     expect((await db.query<{model_id:string}>('select model_id from public.model_configs where role=\'engineering\''))
       .rows[0].model_id).toBe('vendor/pinned');

@@ -1,4 +1,5 @@
 'use client';
+import { PRODUCT } from '@/lib/brand';
 import { useEffect, useRef, useState } from 'react';
 import {
   FilePenLine,
@@ -823,7 +824,7 @@ export function DrawingPanel({
                 <details>
                   <summary>Datums & GD&T</summary>
                   <p className="drawing-note">
-                    You define the manufacturing intent. Forma checks references and supported
+                    You define the manufacturing intent. {PRODUCT} checks references and supported
                     annotation combinations.
                   </p>
                   <div className="drawing-input-row">

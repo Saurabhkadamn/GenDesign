@@ -1,4 +1,4 @@
-# Forma code standards
+# Shapevio code standards
 
 Keep the engineering record, application API, and native CAD runtime as separate
 boundaries. Generated CAD Python stays in the isolated runtime; it must not be

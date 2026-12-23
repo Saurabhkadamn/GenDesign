@@ -42,7 +42,7 @@ def kind_of(name):
     suffix = Path(name).suffix.lower()
     if suffix in NATIVE:
         target = "DXF" if suffix in (".dwg", ".slddrw", ".catdrawing") else "STEP"
-        raise ImportProblem(f"{suffix} is a closed {NATIVE[suffix]} format that Forma cannot read. "
+        raise ImportProblem(f"{suffix} is a closed {NATIVE[suffix]} format that cannot be read here. "
                             f"In that program use Save As or Export to {target}, then upload the {target} file.")
     if suffix in SOLID_FORMATS:
         return "solid"
@@ -54,7 +54,7 @@ def kind_of(name):
         return "pdf"
     if suffix in (".png", ".jpg", ".jpeg", ".webp"):
         return "image"
-    raise ImportProblem(f"Forma cannot read {suffix or 'files without an extension'}. Use STEP, IGES, BREP, STL, OBJ, "
+    raise ImportProblem(f"This application cannot read {suffix or 'files without an extension'}. Use STEP, IGES, BREP, STL, OBJ, "
                         "PLY, 3MF, GLB, DXF, PDF or an image.")
 
 
@@ -219,7 +219,7 @@ def load_mesh(path):
     if abs(volume(shape) - expected) > 1e-3 * expected:
         raise ImportProblem("The solid made from this mesh does not match the mesh.")
     return shape, {"format": path.suffix[1:].upper(), "source": "mesh", "triangles": int(len(mesh.faces)),
-                   "advice": "Forma reads mesh files without units as millimetres; change Scale if needed. "
+                   "advice": "Mesh files without units are read as millimetres; change Scale if needed. "
                              "Round surfaces stay as flat facets."}
 
 
