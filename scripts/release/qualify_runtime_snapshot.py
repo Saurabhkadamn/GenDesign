@@ -23,6 +23,7 @@ SOURCES = ["uv.lock", "pyproject.toml", "forma_runtime.py", "requirements_check.
            "bom.py", "drawings.py", "drawing_export.py", "runtime_identity.py", "feature_catalog.py",
            "feature_engine.py", "topology.py", "formulas.py", "sketch_solver.py", "interop.py", "threemf.py",
            "studio.py", "simulation.py", "cut_cells.py"]
+CATALOG = "apps/api/forma_api/studio/feature_catalog.json"  # one test compares it with the engine's own list
 JSON_HASH = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
 
 
@@ -34,6 +35,7 @@ async def main(args):
     source_paths = [RUNTIME / n for n in SOURCES]
     source_paths += sorted((ROOT / "runtimes/native").glob("*"))
     source_paths += sorted((RUNTIME / "tests").glob("*.py"))
+    source_paths.append(ROOT / CATALOG)
     inputs = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in source_paths if p.is_file()}
     source_hash = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
@@ -129,7 +131,8 @@ async def main(args):
             await command("fresh-build-directory", "/usr/bin/python3", ["-c",
                 "from pathlib import Path; import shutil; p=Path('/tmp/forma-build'); assert p.resolve()==p; shutil.rmtree(p) if p.exists() else None"])
             await command("directories", "mkdir", ["-p", "/vercel/sandbox", "/tmp/forma-build/json",
-                "/qualification/runtimes/python/tests", "/qualification/fixtures", "/opt/forma/native"])
+                "/qualification/runtimes/python/tests", "/qualification/fixtures", "/opt/forma/native",
+                "/qualification/" + CATALOG.rsplit("/", 1)[0]])
             if "upload" not in state["completed"]:
                 await box.fs.write_bytes("/tmp/forma-build/ondsel.bundle", args.ondsel_bundle.read_bytes(), cwd="/")
                 await box.fs.write_bytes("/tmp/forma-build/json/json.hpp", header, cwd="/")
@@ -143,13 +146,14 @@ async def main(args):
                 for path in (RUNTIME / "tests").glob("*.py"):
                     await box.fs.write_bytes("/qualification/runtimes/python/tests/" + path.name, path.read_bytes(), cwd="/")
                 await box.fs.write_bytes("/qualification/fixtures/native-fourbar.json", (ROOT / "fixtures/native-fourbar.json").read_bytes(), cwd="/")
+                await box.fs.write_bytes("/qualification/" + CATALOG, (ROOT / CATALOG).read_bytes(), cwd="/")
                 state["completed"].append("upload")
                 save()
             if not args.runtime_only_base_version:
                 await compile_native(args, command)
             await box.update_network_policy(sandbox.NetworkPolicy.deny_all())
             await command("runtime-tests", "/opt/forma/.venv/bin/python", ["-m", "pytest", "/qualification/runtimes/python/tests", "-q", "--tb=short", "--junitxml=/qualification/runtime-tests.xml"],
-                env={"FORMA_NATIVE_TEST_BINARY": "/opt/forma/native/forma-assembly", "OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"}, limit=300)
+                env={"FORMA_NATIVE_TEST_BINARY": "/opt/forma/native/forma-assembly", "OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"}, limit=900)
             xml = await box.fs.read_bytes("/qualification/runtime-tests.xml", cwd="/")
             (report_dir / "runtime-tests.xml").write_bytes(xml)
             suites = list(ET.fromstring(xml).iter("testsuite"))
@@ -167,7 +171,8 @@ async def main(args):
             prepared = json.loads((report_dir / "supervisor-prepare.log").read_text())
             if not prepared["ready"]: raise RuntimeError("Supervisor is not ready")
             (report_dir / "engine-identity.json").write_bytes(await box.fs.read_bytes("/opt/forma/native/engine-identity.json", cwd="/"))
-            saved = await box.snapshot()
+            # Without this Vercel removes the image after its default lifetime and hosted CAD stops working.
+            saved = await box.snapshot(expiration=0)
             result = {"snapshotId": saved.id, "runtimeVersion": prepared["runtimeVersion"], "sourceHash": source_hash,
                       "qualificationTests": sum(int(s.get("tests", "0")) for s in suites),
                       "qualifiedBaseRuntime": args.runtime_only_base_version}

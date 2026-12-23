@@ -208,7 +208,10 @@ export function StudyPanel({ state, picks, busy, onSend, onRun, onView }: { stat
           </section>
         );
       })}
-      <h3>New study</h3>
+      <h3>New simulation (FEA)</h3>
+      {!state.model.features.length ? <p className="st-muted">Add a part first. Then you can test its strength, vibration, buckling and heat here.</p>
+        : !state.report?.ok ? <p className="st-alert">Fix the red steps in the feature tree first.</p>
+        : !state.model.studies.length && <ol className="st-steps"><li>Choose a material under Parts on the left.</li><li>Pick a study below. Click a face, then say how it is held and what pushes on it.</li><li>Save the study, then press Run.</li></ol>}
       <div className="st-actions st-wrap">{(Object.keys(KINDS) as Study['type'][]).map((type) => <button key={type} className="export-btn" disabled={!state.report?.ok} onClick={() => setEditing({ id: freshId(type, state.model.studies.map((s) => s.id)), type, name: `${KINDS[type]} study` })}>{KINDS[type]}</button>)}</div>
       <p className="st-muted">These studies help you compare designs early. They do not replace approval by a qualified engineer.</p>
     </div>

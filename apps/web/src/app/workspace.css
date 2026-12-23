@@ -474,7 +474,7 @@
   padding-bottom: 42px;
   pointer-events: none;
 }
-.empty-viewport > button {
+.empty-viewport > .start-design-btn {
   pointer-events: auto;
 }
 .orbit-art {
@@ -552,14 +552,14 @@
   gap: 8px;
   font-size: 12px;
   margin-top: 25px;
+  margin-bottom: 14px;
   padding: 8px 14px;
-  border: 1px solid var(--border);
   border-radius: 6px;
-  color: var(--muted-foreground);
-  background: var(--card);
+  color: var(--primary-foreground);
+  background: var(--primary);
 }
 .start-design-btn:hover {
-  background: var(--accent);
+  opacity: 0.9;
 }
 .view-label {
   position: absolute;

@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { Activity, ArrowDownToLine, ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { BrandMark } from '../brand-mark';
 import { ThemeButton } from '../theme-button';
@@ -161,6 +161,8 @@ export function Studio({ projectId }: { projectId: string }) {
           <span>Clashes <Mark status={report.interference.status} /></span>
           {report.checks.length > 0 && <span>Rules <Mark status={report.checks.some((c) => c.status === 'failed') ? 'failed' : report.checks.some((c) => c.status === 'not_checked') ? 'not_checked' : 'passed'} /></span>}
         </button>}
+        <button className="export-btn" title="Strength, vibration, buckling and heat (FEA)" onClick={() => { setEditing(null); setTab('study'); }}><Activity size={15} />Simulate</button>
+        <button className="export-btn" title="Open a file you have, or make STEP, STL, DXF and other files" onClick={() => { setEditing(null); setTab('files'); }}><ArrowDownToLine size={15} />Import / export</button>
         <ThemeButton />
       </header>
       <CommandBar catalog={catalog} busy={busy} onAdd={add} />

@@ -1,6 +1,7 @@
 'use client';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -144,6 +145,7 @@ export function Workspace({
   profile: Profile | null;
   configured: boolean;
 }) {
+  const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [modal, setModal] = useState<Modal>(null);
@@ -830,15 +832,19 @@ export function Workspace({
                   <p>
                     A part, a machine or an assembly. Give the sizes you know.
                   </p>
-                  <button
-                    className="start-design-btn"
-                    onClick={() => {
-                      setMobilePanel('chat');
-                      textarea.current?.focus();
-                    }}
-                  >
-                    Start a conversation <ArrowUpRight size={14} />
-                  </button>
+                  {project ? (
+                    <Link className="start-design-btn" href={`/studio/${project.id}`}>
+                      Open Design Studio <ArrowUpRight size={14} />
+                    </Link>
+                  ) : (
+                    <button className="start-design-btn" onClick={() => setModal('projects')}>
+                      Create a project <ArrowUpRight size={14} />
+                    </button>
+                  )}
+                  <p>
+                    3D modelling, feature tree, simulation (FEA), clash checks, import and export
+                    are in the Design Studio.
+                  </p>
                 </div>
               )}
               <div className="view-label">
@@ -1474,7 +1480,7 @@ export function Workspace({
                       const next = await post<Project>('projects', { name: newName });
                       setProjects((p) => [next, ...p]);
                       setNewName('');
-                      await openProject(next.id);
+                      router.push(`/studio/${next.id}`);
                     } catch (err) {
                       setNotice((err as Error).message);
                     }

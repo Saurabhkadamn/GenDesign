@@ -27,6 +27,7 @@
 .st-commands .st-break { margin-left: 13px; position: relative; }
 .st-commands .st-break::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: 1px; background: var(--border); }
 .studio .st-more { width: auto; margin-left: 10px; }
+.st-steps { margin: 0; padding-left: 18px; list-style: decimal; color: var(--muted-foreground); display: grid; gap: 4px; }
 
 .st-notice { grid-area: 3 / 1 / 4 / -1; display: flex; justify-content: space-between; gap: 12px; padding: 8px 16px; background: var(--bad-soft); color: var(--bad); }
 .st-left, .st-right { grid-row: 4; overflow: auto; background: var(--card); }
