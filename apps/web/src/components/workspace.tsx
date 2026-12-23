@@ -497,6 +497,12 @@ export function Workspace({
                     ? 'Ready when you are'
                     : 'Setup required'}
           </span>
+          {project && (
+            <Link className="export-btn" href={`/studio/${project.id}`}>
+              <Boxes size={15} />
+              Design Studio
+            </Link>
+          )}
           <button className="subtle-btn history-button" onClick={() => setModal('history')}>
             <History size={15} />
             History

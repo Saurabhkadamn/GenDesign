@@ -30,7 +30,13 @@ async def close_client():
 def headers(token: str | None = None) -> dict[str, str]:
     cfg = settings()
     # Supabase secret keys use apikey; user JWTs additionally use Authorization.
-    return {"apikey": cfg.supabase_key, **({"Authorization": f"Bearer {token}"} if token else {})}
+    return key_headers(cfg.supabase_key, token)
+
+
+def key_headers(key: str, token: str | None = None) -> dict[str, str]:
+    """Self-hosted Supabase has JWT keys, and its services read the role from Authorization."""
+    bearer = token or (key if key.startswith("eyJ") else None)
+    return {"apikey": key, **({"Authorization": f"Bearer {bearer}"} if bearer else {})}
 
 
 async def rest(table: str, method="GET", *, params=None, body=None, prefer=None) -> Any:
@@ -52,6 +58,8 @@ async def rest(table: str, method="GET", *, params=None, body=None, prefer=None)
             "VALIDATION_REQUIRED": (422, "The CAD validation evidence is incomplete."),
             "ACCOUNT_INACTIVE": (403, "The account is not active for publishing."),
             "PUBLIC_DEMO_DAILY_LIMIT": (429, "The shared demo has used its six design runs for the last 24 hours. Please try again later."),
+            "STUDIO_BUSY": (409, "This design is busy. Wait for the current step, or stop it."),
+            "NOT_FOUND": (404, "Record not found."),
             "EMERGENCY_STOP": (503, "CAD publication is temporarily stopped by the administrator."),
         }
         for key, (status_code, message) in known.items():
@@ -87,7 +95,7 @@ async def auth(path: str, *, method="GET", token=None, body=None, admin=False):
     cfg = settings()
     key = cfg.supabase_key if admin else cfg.publishable_key
     response = await client().request(method, f"{cfg.supabase_url}/auth/v1/{path}", json=body,
-                                      headers={"apikey": key, **({"Authorization": f"Bearer {token}"} if token else {})})
+                                      headers=key_headers(key, token))
     if not response.is_success:
         raise HTTPException(401 if not admin else 400, "Authentication could not be completed. Check your account details.")
     return response.json() if response.content else {}

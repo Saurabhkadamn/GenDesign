@@ -243,9 +243,9 @@ export function AdminPanel() {
                       type="password"
                       autoComplete="new-password"
                       placeholder={model ? 'Leave blank to keep the saved key' : 'Enter the provider API key'}
-                      required={!model}
                       minLength={10}
                     />
+                    <span className="muted-copy">A model on your own server (Ollama, vLLM, LM Studio) often needs no key. Leave this blank and enter its address above.</span>
                   </label>
                   {[2, 3].map((number) => (
                     <label key={number}>

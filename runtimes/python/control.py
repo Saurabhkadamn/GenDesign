@@ -17,6 +17,7 @@ import time
 
 JOB = Path("/job")
 CAD = pwd.getpwnam("cad")
+CACHE = JOB / "cache"
 
 
 def installed_version():
@@ -79,6 +80,21 @@ def prepare():
         (JOB / name).unlink(missing_ok=True)
 
 
+def open_cache():
+    """Let this job reach only its own design's cache; others stay root-only."""
+    try:
+        scope = json.loads((JOB / "workspace/studio.json").read_text()).get("cacheScope", "")
+    except (FileNotFoundError, ValueError):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9]{8,64}", str(scope)):
+        return None
+    CACHE.mkdir(exist_ok=True, mode=0o711)
+    folder = CACHE / scope
+    folder.mkdir(exist_ok=True, mode=0o700)
+    os.chown(folder, CAD.pw_uid, CAD.pw_gid)
+    return folder
+
+
 def demote():
     os.setgroups([])
     os.setgid(CAD.pw_gid)
@@ -101,13 +117,15 @@ def execute(operation, timeout, calculation_path, request_key=""):
                "--root", str(JOB / "workspace"), "--output", str(JOB / "output")]
     if calculation_path:
         command += ["--path", calculation_path]
+    cache = open_cache() if operation == "studio" else None
     started = time.monotonic()
     timed_out = False
     with (JOB / "diagnostic.log").open("wb") as log:
         child = subprocess.Popen(command, cwd=JOB / "workspace", stdin=subprocess.DEVNULL,
             stdout=log, stderr=log, start_new_session=True, preexec_fn=demote,
             env={"PATH": "/usr/bin:/bin", "HOME": str(JOB / "output"), "TMPDIR": str(JOB / "output"),
-                 "MPLBACKEND": "Agg", "OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"})
+                 "MPLBACKEND": "Agg", "OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2",
+                 **({"FORMA_CACHE_DIR": str(CACHE)} if cache else {})})
         try:
             code = child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -116,6 +134,8 @@ def execute(operation, timeout, calculation_path, request_key=""):
             child.wait(timeout=5)
             code = 124
     clean = cleanup()
+    if cache:
+        os.chown(cache, 0, 0)
     with (JOB / "diagnostic.log").open("rb") as log:
         log.seek(max(0, os.fstat(log.fileno()).st_size - 8000))
         diagnostic = log.read(8000).decode("utf-8", errors="replace")
@@ -141,7 +161,7 @@ def execute(operation, timeout, calculation_path, request_key=""):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["prepare", "execute", "cancel", "inspect", "read"])
-    parser.add_argument("--operation", choices=["build", "validate", "calculate", "measure"], default="build")
+    parser.add_argument("--operation", choices=["build", "validate", "calculate", "measure", "studio"], default="build")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--path", default="")
     parser.add_argument("--request-key", default="")
@@ -149,7 +169,7 @@ def main():
     if args.request_key and not re.fullmatch(r"[a-f0-9]{64}", args.request_key):
         raise ValueError("Invalid operation request key")
     if args.action == "read":
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf)", args.path):
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj)", args.path):
             raise ValueError("Invalid output filename")
         path = JOB / "output" / args.path
         info = path.lstat()

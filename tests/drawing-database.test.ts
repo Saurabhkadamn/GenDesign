@@ -34,14 +34,14 @@ beforeAll(async () => {
     grant execute on function auth.uid() to authenticated;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
   for (const file of [
-    '20260831021659_initial_cad_workspace.sql',
-    '20260831181720_python_services_runtime.sql',
-    '20260901202447_langgraph_runtime_fence.sql',
-    '20260928094614_public_demo_account.sql',
+    '20260831134432_initial_cad_workspace.sql',
+    '20260831191943_python_services_runtime.sql',
+    '20260901202528_langgraph_runtime_fence.sql',
+    '20260928094759_public_demo_account.sql',
     '20261001073730_native_assembly_bom_artifacts.sql',
-    '20261004180000_engineering_drawings.sql',
+    '20261005033320_engineering_drawings.sql',
   ]) {
-    if (file === '20261004180000_engineering_drawings.sql') {
+    if (file === '20261005033320_engineering_drawings.sql') {
       // Exercise the restricted bucket case. An existing NULL allowlist means
       // all MIME types are already accepted and should remain unchanged.
       await db.query(

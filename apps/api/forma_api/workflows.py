@@ -73,6 +73,20 @@ async def continue_research(*, run_id: str, worker: str, generation: int):
     return await rollover(run_id,worker,generation)
 
 
+@wf.step(max_retries=1)
+async def advance_studio(*, job_id: str, worker: str) -> str:
+    from .studio.service import advance as step
+    return await step(job_id, worker)
+
+
+@wf.workflow
+async def studio_workflow(*, job_id: str, worker: str) -> dict:
+    for _ in range(200):
+        if await advance_studio(job_id=job_id, worker=worker) == "done":
+            break
+    return {"jobId": job_id}
+
+
 @wf.workflow
 async def design_workflow(*, run_id: str, worker: str, resume: dict | None = None, research: bool = False):
     pending_resume = resume

@@ -10,11 +10,15 @@ from pydantic import ValidationError
 from . import db
 from .api import router
 from .config import settings
+from .studio.routes import router as studio_router
 from .models import ModelFailure
 
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings().executor == "local" and settings().configured:
+        from .services.local_scheduler import resume_after_restart
+        await resume_after_restart()
     yield
     await db.close_client()
 
@@ -61,6 +65,7 @@ async def health():
 
 
 # Register last so the compatibility catch-all does not shadow health.
+app.include_router(studio_router)
 app.include_router(router)
 
 _openapi = app.openapi

@@ -124,7 +124,11 @@ def build_workspace(root: Path, output: Path) -> None:
             if isinstance(value, cq.Assembly):
                 value.export(str(output / f"{cid}.step"), exportType="STEP")
             else:
-                cq.exporters.export(shape, str(output / f"{cid}.step"))
+                path = output / f"{cid}.step"
+                cq.exporters.export(shape, str(path))
+                if len(cq.importers.importStep(str(path)).solids().vals()) != len(shape.Solids()):
+                    # Hollow parts can lose their solids in the plain exporter.
+                    cq.Assembly(shape, name=cid).export(str(path), exportType="STEP")
             built[cid] = value
             visiting.remove(cid)
         return built[cid]
@@ -177,7 +181,12 @@ def mesh_of(shape: cq.Shape, color: str) -> trimesh.Trimesh:
 
     # OCCT attaches triangulations to the shape and uses their deflection in
     # later bounding boxes. Keep preview meshing off the inspection B-rep.
-    vertices, faces = shape.copy().tessellate(0.1, 0.15)
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+
+    shape = shape.copy()
+    # CadQuery's own mesher scales the tolerance with edge size; keep it absolute.
+    BRepMesh_IncrementalMesh(shape.wrapped, 0.1, False, 0.15, True)
+    vertices, faces = shape.tessellate(0.1, 0.15)
     if len(faces) > 1_000_000:
         raise ValueError("Preview exceeds one million triangles")
     rgba = [int(color[i : i + 2], 16) for i in (1, 3, 5)] + [255]
@@ -418,7 +427,7 @@ def calculate(root: Path, output: Path, path: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "operation", choices=["build", "validate", "measure", "calculate", "calculate-once"]
+        "operation", choices=["build", "validate", "measure", "calculate", "calculate-once", "studio"]
     )
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -430,6 +439,8 @@ def main() -> None:
         build(args.root, args.output)
     elif args.operation == "validate":
         validate(args.root, args.output)
+    elif args.operation == "studio":
+        trusted_support("studio").execute(args.root, args.output)
     elif args.operation == "measure":
         trusted_support("geometry_queries").execute(args.root,args.output,trusted_support)
     elif args.operation == "calculate-once":

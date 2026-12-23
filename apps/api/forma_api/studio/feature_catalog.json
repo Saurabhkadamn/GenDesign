@@ -1,0 +1,1449 @@
+{
+ "schemaVersion": 1,
+ "features": {
+  "sketch": {
+   "label": "Sketch",
+   "group": "Sketch",
+   "help": "2D profile on a base plane or a flat face. It makes no solid by itself.",
+   "fields": {
+    "plane": {
+     "type": "choice",
+     "label": "Plane",
+     "required": false,
+     "choices": [
+      "XY",
+      "XZ",
+      "YZ"
+     ],
+     "default": "XY"
+    },
+    "face": {
+     "type": "ref",
+     "label": "Or on this face",
+     "required": false,
+     "target": "face"
+    },
+    "offset": {
+     "type": "length",
+     "label": "Offset from plane",
+     "required": false,
+     "default": 0
+    },
+    "origin": {
+     "type": "choice",
+     "label": "Origin on face",
+     "required": false,
+     "choices": [
+      "center",
+      "world"
+     ],
+     "default": "center"
+    },
+    "profiles": {
+     "type": "profiles",
+     "label": "Shapes",
+     "required": true,
+     "help": "Closed shapes. A shape inside another becomes a hole."
+    }
+   }
+  },
+  "extrude": {
+   "label": "Extrude",
+   "group": "Solid",
+   "help": "Push a sketch into a solid, or cut with it.",
+   "fields": {
+    "sketch": {
+     "type": "feature",
+     "label": "Sketch",
+     "required": true,
+     "of": [
+      "sketch"
+     ]
+    },
+    "distance": {
+     "type": "length",
+     "label": "Distance",
+     "required": false,
+     "default": 10
+    },
+    "distance2": {
+     "type": "length",
+     "label": "Second side",
+     "required": false,
+     "default": 0
+    },
+    "symmetric": {
+     "type": "bool",
+     "label": "Both sides equally",
+     "required": false,
+     "default": false
+    },
+    "through_all": {
+     "type": "bool",
+     "label": "Through everything",
+     "required": false,
+     "default": false
+    },
+    "reverse": {
+     "type": "bool",
+     "label": "Reverse direction",
+     "required": false,
+     "default": false
+    },
+    "taper": {
+     "type": "angle",
+     "label": "Draft angle",
+     "required": false,
+     "default": 0
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "revolve": {
+   "label": "Revolve",
+   "group": "Solid",
+   "help": "Turn a sketch around an axis lying in its plane.",
+   "fields": {
+    "sketch": {
+     "type": "feature",
+     "label": "Sketch",
+     "required": true,
+     "of": [
+      "sketch"
+     ]
+    },
+    "axis_start": {
+     "type": "point2",
+     "label": "Axis point 1",
+     "required": false,
+     "default": [
+      0,
+      0
+     ]
+    },
+    "axis_end": {
+     "type": "point2",
+     "label": "Axis point 2",
+     "required": false,
+     "default": [
+      0,
+      1
+     ]
+    },
+    "angle": {
+     "type": "angle",
+     "label": "Angle",
+     "required": false,
+     "default": 360
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "sweep": {
+   "label": "Sweep",
+   "group": "Solid",
+   "help": "Move a sketch along a path.",
+   "fields": {
+    "sketch": {
+     "type": "feature",
+     "label": "Sketch",
+     "required": true,
+     "of": [
+      "sketch"
+     ]
+    },
+    "path": {
+     "type": "points3",
+     "label": "Path points",
+     "required": true,
+     "help": "World X, Y, Z points; the first is at the sketch."
+    },
+    "smooth": {
+     "type": "bool",
+     "label": "Smooth curve",
+     "required": false,
+     "default": false
+    },
+    "bend_radius": {
+     "type": "length",
+     "label": "Corner radius",
+     "required": false,
+     "default": 0
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "loft": {
+   "label": "Loft",
+   "group": "Solid",
+   "help": "Blend between two or more sketches.",
+   "fields": {
+    "sketches": {
+     "type": "features",
+     "label": "Sketches in order",
+     "required": true,
+     "of": [
+      "sketch"
+     ]
+    },
+    "ruled": {
+     "type": "bool",
+     "label": "Straight sides",
+     "required": false,
+     "default": false
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "box": {
+   "label": "Block",
+   "group": "Solid",
+   "help": "Rectangular block.",
+   "fields": {
+    "length": {
+     "type": "length",
+     "label": "Length X",
+     "required": true
+    },
+    "width": {
+     "type": "length",
+     "label": "Width Y",
+     "required": true
+    },
+    "height": {
+     "type": "length",
+     "label": "Height Z",
+     "required": true
+    },
+    "position": {
+     "type": "point3",
+     "label": "Position",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "centered": {
+     "type": "bool",
+     "label": "Centre on X and Y",
+     "required": false,
+     "default": true
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "cylinder": {
+   "label": "Cylinder",
+   "group": "Solid",
+   "help": "Round bar, boss, bore or tube.",
+   "fields": {
+    "diameter": {
+     "type": "length",
+     "label": "Diameter",
+     "required": true
+    },
+    "height": {
+     "type": "length",
+     "label": "Height",
+     "required": true
+    },
+    "inner_diameter": {
+     "type": "length",
+     "label": "Inner diameter",
+     "required": false,
+     "default": 0
+    },
+    "top_diameter": {
+     "type": "length",
+     "label": "Top diameter (cone)",
+     "required": false,
+     "default": null
+    },
+    "position": {
+     "type": "point3",
+     "label": "Base centre",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "direction": {
+     "type": "vector",
+     "label": "Direction",
+     "required": false,
+     "default": [
+      0,
+      0,
+      1
+     ]
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "sphere": {
+   "label": "Sphere",
+   "group": "Solid",
+   "help": "Ball.",
+   "fields": {
+    "diameter": {
+     "type": "length",
+     "label": "Diameter",
+     "required": true
+    },
+    "position": {
+     "type": "point3",
+     "label": "Centre",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "torus": {
+   "label": "Ring",
+   "group": "Solid",
+   "help": "Round ring, O-ring or groove tool.",
+   "fields": {
+    "diameter": {
+     "type": "length",
+     "label": "Ring centre diameter",
+     "required": true
+    },
+    "section": {
+     "type": "length",
+     "label": "Section diameter",
+     "required": true
+    },
+    "position": {
+     "type": "point3",
+     "label": "Centre",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "direction": {
+     "type": "vector",
+     "label": "Axis",
+     "required": false,
+     "default": [
+      0,
+      0,
+      1
+     ]
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "gear": {
+   "label": "Gear",
+   "group": "Solid",
+   "help": "Involute spur or helical gear.",
+   "fields": {
+    "module": {
+     "type": "length",
+     "label": "Module",
+     "required": true
+    },
+    "teeth": {
+     "type": "count",
+     "label": "Teeth",
+     "required": true
+    },
+    "width": {
+     "type": "length",
+     "label": "Face width",
+     "required": true
+    },
+    "bore": {
+     "type": "length",
+     "label": "Bore",
+     "required": false,
+     "default": 0
+    },
+    "pressure_angle": {
+     "type": "angle",
+     "label": "Pressure angle",
+     "required": false,
+     "default": 20
+    },
+    "helix_angle": {
+     "type": "angle",
+     "label": "Helix angle",
+     "required": false,
+     "default": 0
+    },
+    "profile_shift": {
+     "type": "number",
+     "label": "Profile shift",
+     "required": false,
+     "default": 0
+    },
+    "backlash": {
+     "type": "length",
+     "label": "Tooth thinning",
+     "required": false,
+     "default": 0
+    },
+    "position": {
+     "type": "point3",
+     "label": "Base centre",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "rotation": {
+     "type": "angle",
+     "label": "Rotate about axis",
+     "required": false,
+     "default": 0
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "bent_sheet": {
+   "label": "Bent sheet",
+   "group": "Sheet metal",
+   "help": "Folded sheet with a computed flat pattern.",
+   "fields": {
+    "segments": {
+     "type": "segments",
+     "label": "Straight parts and bends",
+     "required": true,
+     "help": "Each part: length, then the bend angle after it (negative bends the other way)."
+    },
+    "thickness": {
+     "type": "length",
+     "label": "Thickness",
+     "required": true
+    },
+    "inside_radius": {
+     "type": "length",
+     "label": "Inside bend radius",
+     "required": true
+    },
+    "width": {
+     "type": "length",
+     "label": "Width",
+     "required": true
+    },
+    "k_factor": {
+     "type": "number",
+     "label": "K factor",
+     "required": false,
+     "default": 0.44
+    },
+    "dimensions": {
+     "type": "choice",
+     "label": "Lengths are",
+     "required": false,
+     "choices": [
+      "outside",
+      "flat"
+     ],
+     "default": "outside"
+    },
+    "position": {
+     "type": "point3",
+     "label": "Start point",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "hole": {
+   "label": "Hole",
+   "group": "Machining",
+   "help": "Drilled, tapped, counterbored or countersunk holes on a face.",
+   "fields": {
+    "face": {
+     "type": "ref",
+     "label": "Face",
+     "required": true,
+     "target": "face"
+    },
+    "positions": {
+     "type": "points2",
+     "label": "Positions on face",
+     "required": false,
+     "default": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "origin": {
+     "type": "choice",
+     "label": "Measure from",
+     "required": false,
+     "choices": [
+      "center",
+      "world"
+     ],
+     "default": "center"
+    },
+    "size": {
+     "type": "choice",
+     "label": "Standard size",
+     "required": false,
+     "default": "custom",
+     "choices": [
+      "custom",
+      "M2",
+      "M2.5",
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M8",
+      "M10",
+      "M12",
+      "M16",
+      "M20",
+      "M24",
+      "M30"
+     ]
+    },
+    "fit": {
+     "type": "choice",
+     "label": "Standard size is for",
+     "required": false,
+     "choices": [
+      "clearance",
+      "tapped"
+     ],
+     "default": "clearance"
+    },
+    "diameter": {
+     "type": "length",
+     "label": "Diameter",
+     "required": false,
+     "default": null
+    },
+    "depth": {
+     "type": "length",
+     "label": "Depth",
+     "required": false,
+     "default": null,
+     "help": "Empty drills through everything."
+    },
+    "style": {
+     "type": "choice",
+     "label": "Head",
+     "required": false,
+     "choices": [
+      "plain",
+      "counterbore",
+      "countersink"
+     ],
+     "default": "plain"
+    },
+    "head_diameter": {
+     "type": "length",
+     "label": "Head diameter",
+     "required": false,
+     "default": null
+    },
+    "head_depth": {
+     "type": "length",
+     "label": "Counterbore depth",
+     "required": false,
+     "default": null
+    },
+    "drill_point": {
+     "type": "bool",
+     "label": "118 degree drill point",
+     "required": false,
+     "default": false
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "fillet": {
+   "label": "Fillet",
+   "group": "Machining",
+   "help": "Round edges.",
+   "fields": {
+    "edges": {
+     "type": "refs",
+     "label": "Edges",
+     "required": true,
+     "target": "edge"
+    },
+    "radius": {
+     "type": "length",
+     "label": "Radius",
+     "required": true
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "chamfer": {
+   "label": "Chamfer",
+   "group": "Machining",
+   "help": "Bevel edges.",
+   "fields": {
+    "edges": {
+     "type": "refs",
+     "label": "Edges",
+     "required": true,
+     "target": "edge"
+    },
+    "distance": {
+     "type": "length",
+     "label": "Distance",
+     "required": true
+    },
+    "distance2": {
+     "type": "length",
+     "label": "Second distance",
+     "required": false,
+     "default": null
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "shell": {
+   "label": "Shell",
+   "group": "Machining",
+   "help": "Hollow a solid, leaving chosen faces open.",
+   "fields": {
+    "open_faces": {
+     "type": "refs",
+     "label": "Open faces",
+     "required": false,
+     "target": "face",
+     "default": []
+    },
+    "thickness": {
+     "type": "length",
+     "label": "Wall thickness",
+     "required": true
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "draft": {
+   "label": "Draft",
+   "group": "Machining",
+   "help": "Tilt faces so a moulded or cast part releases.",
+   "fields": {
+    "faces": {
+     "type": "refs",
+     "label": "Faces",
+     "required": true,
+     "target": "face"
+    },
+    "angle": {
+     "type": "angle",
+     "label": "Angle",
+     "required": true
+    },
+    "neutral_face": {
+     "type": "ref",
+     "label": "Fixed face",
+     "required": true,
+     "target": "face"
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "push_pull": {
+   "label": "Push or pull face",
+   "group": "Direct edit",
+   "help": "Move a flat face in or out. Works on imported parts.",
+   "fields": {
+    "face": {
+     "type": "ref",
+     "label": "Face",
+     "required": true,
+     "target": "face"
+    },
+    "distance": {
+     "type": "length",
+     "label": "Distance",
+     "required": true,
+     "help": "Positive adds material, negative removes it."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "remove_faces": {
+   "label": "Remove faces",
+   "group": "Direct edit",
+   "help": "Delete holes, rounds or pockets and heal the solid.",
+   "fields": {
+    "faces": {
+     "type": "refs",
+     "label": "Faces",
+     "required": true,
+     "target": "face"
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "resize_hole": {
+   "label": "Resize hole",
+   "group": "Direct edit",
+   "help": "Change the diameter of round holes, including imported ones.",
+   "fields": {
+    "faces": {
+     "type": "refs",
+     "label": "Hole walls",
+     "required": true,
+     "target": "face"
+    },
+    "diameter": {
+     "type": "length",
+     "label": "New diameter",
+     "required": true
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "linear_pattern": {
+   "label": "Linear pattern",
+   "group": "Pattern",
+   "help": "Repeat features in a row or grid.",
+   "fields": {
+    "features": {
+     "type": "features",
+     "label": "Features",
+     "required": true
+    },
+    "direction": {
+     "type": "vector",
+     "label": "Direction",
+     "required": false,
+     "default": [
+      1,
+      0,
+      0
+     ]
+    },
+    "spacing": {
+     "type": "length",
+     "label": "Spacing",
+     "required": true
+    },
+    "count": {
+     "type": "count",
+     "label": "Count",
+     "required": true
+    },
+    "direction2": {
+     "type": "vector",
+     "label": "Second direction",
+     "required": false,
+     "default": [
+      0,
+      1,
+      0
+     ]
+    },
+    "spacing2": {
+     "type": "length",
+     "label": "Second spacing",
+     "required": false,
+     "default": 0
+    },
+    "count2": {
+     "type": "count",
+     "label": "Second count",
+     "required": false,
+     "default": 1
+    }
+   }
+  },
+  "circular_pattern": {
+   "label": "Circular pattern",
+   "group": "Pattern",
+   "help": "Repeat features around an axis.",
+   "fields": {
+    "features": {
+     "type": "features",
+     "label": "Features",
+     "required": true
+    },
+    "center": {
+     "type": "point3",
+     "label": "Axis point",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "axis": {
+     "type": "vector",
+     "label": "Axis",
+     "required": false,
+     "default": [
+      0,
+      0,
+      1
+     ]
+    },
+    "count": {
+     "type": "count",
+     "label": "Count",
+     "required": true
+    },
+    "angle": {
+     "type": "angle",
+     "label": "Total angle",
+     "required": false,
+     "default": 360
+    }
+   }
+  },
+  "mirror": {
+   "label": "Mirror",
+   "group": "Pattern",
+   "help": "Mirror features across a plane.",
+   "fields": {
+    "features": {
+     "type": "features",
+     "label": "Features",
+     "required": true
+    },
+    "plane": {
+     "type": "choice",
+     "label": "Plane",
+     "required": false,
+     "choices": [
+      "XY",
+      "XZ",
+      "YZ"
+     ],
+     "default": "YZ"
+    },
+    "offset": {
+     "type": "length",
+     "label": "Plane offset",
+     "required": false,
+     "default": 0
+    }
+   }
+  },
+  "combine": {
+   "label": "Combine bodies",
+   "group": "Body",
+   "help": "Join, cut or intersect whole bodies.",
+   "fields": {
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "required": true
+    },
+    "tools": {
+     "type": "bodies",
+     "label": "Tool bodies",
+     "required": true
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "required": false,
+     "choices": [
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join"
+    },
+    "keep_tools": {
+     "type": "bool",
+     "label": "Keep tool bodies",
+     "required": false,
+     "default": false
+    }
+   }
+  },
+  "move_body": {
+   "label": "Move body",
+   "group": "Body",
+   "help": "Move or turn a body, or make a moved copy.",
+   "fields": {
+    "body": {
+     "type": "body",
+     "label": "Body",
+     "required": true
+    },
+    "position": {
+     "type": "point3",
+     "label": "Move by",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "rotation": {
+     "type": "point3",
+     "label": "Turn X, Y, Z",
+     "required": false,
+     "default": [
+      0,
+      0,
+      0
+     ]
+    },
+    "copy": {
+     "type": "bool",
+     "label": "Make a copy",
+     "required": false,
+     "default": false
+    }
+   }
+  },
+  "import": {
+   "label": "Imported geometry",
+   "group": "Import",
+   "help": "Existing design used as a starting body.",
+   "fields": {
+    "file": {
+     "type": "file",
+     "label": "File",
+     "required": true
+    },
+    "scale": {
+     "type": "number",
+     "label": "Scale",
+     "required": false,
+     "default": 1
+    },
+    "body_index": {
+     "type": "count",
+     "label": "Solid number",
+     "required": false,
+     "default": null,
+     "help": "Empty takes the whole file."
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  },
+  "code": {
+   "label": "Custom shape",
+   "group": "Advanced",
+   "help": "CadQuery code for a shape the other features cannot make.",
+   "fields": {
+    "source": {
+     "type": "code",
+     "label": "build(p, body) function",
+     "required": true
+    },
+    "operation": {
+     "type": "choice",
+     "label": "Result",
+     "choices": [
+      "new",
+      "join",
+      "cut",
+      "intersect"
+     ],
+     "default": "join",
+     "help": "new makes a separate body; the others change the target body."
+    },
+    "body": {
+     "type": "body",
+     "label": "Target body",
+     "help": "Leave empty when the design has one body."
+    }
+   }
+  }
+ },
+ "profiles": {
+  "rectangle": {
+   "x": 0,
+   "y": 0,
+   "width": null,
+   "height": null,
+   "angle": 0,
+   "corner": 0
+  },
+  "circle": {
+   "x": 0,
+   "y": 0,
+   "diameter": null
+  },
+  "ellipse": {
+   "x": 0,
+   "y": 0,
+   "width": null,
+   "height": null,
+   "angle": 0
+  },
+  "slot": {
+   "x": 0,
+   "y": 0,
+   "length": null,
+   "width": null,
+   "angle": 0
+  },
+  "polygon": {
+   "x": 0,
+   "y": 0,
+   "diameter": null,
+   "sides": 6,
+   "angle": 0
+  },
+  "polyline": {
+   "points": null
+  },
+  "path": {
+   "start": null,
+   "segments": null
+  },
+  "airfoil": {
+   "x": 0,
+   "y": 0,
+   "code": "2412",
+   "chord": null,
+   "angle": 0
+  },
+  "constrained": {
+   "points": null,
+   "lines": {},
+   "circles": {},
+   "arcs": {},
+   "constraints": [],
+   "loops": null
+  },
+  "dxf": {
+   "file": null,
+   "layer": "",
+   "scale": 1
+  }
+ },
+ "materials": {
+  "steel_s235": {
+   "name": "Steel S235",
+   "densityKgM3": 7850,
+   "youngMPa": 210000,
+   "poisson": 0.3,
+   "yieldMPa": 235,
+   "ultimateMPa": 360,
+   "conductivityWmK": 50,
+   "expansionPerK6": 12.0,
+   "specificHeatJkgK": 480
+  },
+  "steel_s355": {
+   "name": "Steel S355",
+   "densityKgM3": 7850,
+   "youngMPa": 210000,
+   "poisson": 0.3,
+   "yieldMPa": 355,
+   "ultimateMPa": 470,
+   "conductivityWmK": 50,
+   "expansionPerK6": 12.0,
+   "specificHeatJkgK": 480
+  },
+  "steel_c45": {
+   "name": "Steel C45 / 1045 normalised",
+   "densityKgM3": 7850,
+   "youngMPa": 206000,
+   "poisson": 0.29,
+   "yieldMPa": 340,
+   "ultimateMPa": 620,
+   "conductivityWmK": 49,
+   "expansionPerK6": 11.5,
+   "specificHeatJkgK": 486
+  },
+  "steel_42crmo4": {
+   "name": "Steel 42CrMo4 / 4140 QT",
+   "densityKgM3": 7850,
+   "youngMPa": 210000,
+   "poisson": 0.29,
+   "yieldMPa": 650,
+   "ultimateMPa": 900,
+   "conductivityWmK": 42,
+   "expansionPerK6": 12.3,
+   "specificHeatJkgK": 473
+  },
+  "stainless_304": {
+   "name": "Stainless 304 / 1.4301",
+   "densityKgM3": 8000,
+   "youngMPa": 193000,
+   "poisson": 0.29,
+   "yieldMPa": 215,
+   "ultimateMPa": 505,
+   "conductivityWmK": 16.2,
+   "expansionPerK6": 17.3,
+   "specificHeatJkgK": 500
+  },
+  "stainless_316": {
+   "name": "Stainless 316 / 1.4401",
+   "densityKgM3": 8000,
+   "youngMPa": 193000,
+   "poisson": 0.27,
+   "yieldMPa": 205,
+   "ultimateMPa": 515,
+   "conductivityWmK": 16.3,
+   "expansionPerK6": 16.0,
+   "specificHeatJkgK": 500
+  },
+  "aluminium_6061_t6": {
+   "name": "Aluminium 6061-T6",
+   "densityKgM3": 2700,
+   "youngMPa": 68900,
+   "poisson": 0.33,
+   "yieldMPa": 276,
+   "ultimateMPa": 310,
+   "conductivityWmK": 167,
+   "expansionPerK6": 23.6,
+   "specificHeatJkgK": 896
+  },
+  "aluminium_7075_t6": {
+   "name": "Aluminium 7075-T6",
+   "densityKgM3": 2810,
+   "youngMPa": 71700,
+   "poisson": 0.33,
+   "yieldMPa": 503,
+   "ultimateMPa": 572,
+   "conductivityWmK": 130,
+   "expansionPerK6": 23.4,
+   "specificHeatJkgK": 960
+  },
+  "aluminium_a356_t6": {
+   "name": "Cast aluminium A356-T6",
+   "densityKgM3": 2680,
+   "youngMPa": 72400,
+   "poisson": 0.33,
+   "yieldMPa": 165,
+   "ultimateMPa": 234,
+   "conductivityWmK": 151,
+   "expansionPerK6": 21.5,
+   "specificHeatJkgK": 963
+  },
+  "iron_gjl250": {
+   "name": "Grey cast iron GJL-250",
+   "densityKgM3": 7200,
+   "youngMPa": 110000,
+   "poisson": 0.26,
+   "yieldMPa": null,
+   "ultimateMPa": 250,
+   "conductivityWmK": 48,
+   "expansionPerK6": 11.7,
+   "specificHeatJkgK": 460
+  },
+  "iron_gjs400": {
+   "name": "Ductile iron GJS-400-15",
+   "densityKgM3": 7100,
+   "youngMPa": 169000,
+   "poisson": 0.275,
+   "yieldMPa": 250,
+   "ultimateMPa": 400,
+   "conductivityWmK": 36,
+   "expansionPerK6": 12.5,
+   "specificHeatJkgK": 515
+  },
+  "titanium_6al4v": {
+   "name": "Titanium Ti-6Al-4V",
+   "densityKgM3": 4430,
+   "youngMPa": 113800,
+   "poisson": 0.342,
+   "yieldMPa": 880,
+   "ultimateMPa": 950,
+   "conductivityWmK": 6.7,
+   "expansionPerK6": 8.6,
+   "specificHeatJkgK": 526
+  },
+  "brass_cz121": {
+   "name": "Brass CW614N",
+   "densityKgM3": 8470,
+   "youngMPa": 97000,
+   "poisson": 0.31,
+   "yieldMPa": 200,
+   "ultimateMPa": 360,
+   "conductivityWmK": 123,
+   "expansionPerK6": 20.9,
+   "specificHeatJkgK": 380
+  },
+  "copper": {
+   "name": "Copper C101",
+   "densityKgM3": 8940,
+   "youngMPa": 117000,
+   "poisson": 0.34,
+   "yieldMPa": 69,
+   "ultimateMPa": 220,
+   "conductivityWmK": 391,
+   "expansionPerK6": 17.0,
+   "specificHeatJkgK": 385
+  },
+  "abs": {
+   "name": "ABS",
+   "densityKgM3": 1040,
+   "youngMPa": 2200,
+   "poisson": 0.35,
+   "yieldMPa": 40,
+   "ultimateMPa": 43,
+   "conductivityWmK": 0.17,
+   "expansionPerK6": 90.0,
+   "specificHeatJkgK": 1400
+  },
+  "pa66_gf30": {
+   "name": "PA66 30% glass, dry",
+   "densityKgM3": 1370,
+   "youngMPa": 9500,
+   "poisson": 0.35,
+   "yieldMPa": 170,
+   "ultimateMPa": 185,
+   "conductivityWmK": 0.35,
+   "expansionPerK6": 30.0,
+   "specificHeatJkgK": 1500
+  },
+  "pom": {
+   "name": "POM acetal",
+   "densityKgM3": 1410,
+   "youngMPa": 2900,
+   "poisson": 0.35,
+   "yieldMPa": 65,
+   "ultimateMPa": 67,
+   "conductivityWmK": 0.31,
+   "expansionPerK6": 110.0,
+   "specificHeatJkgK": 1470
+  },
+  "peek": {
+   "name": "PEEK",
+   "densityKgM3": 1300,
+   "youngMPa": 3700,
+   "poisson": 0.38,
+   "yieldMPa": 97,
+   "ultimateMPa": 100,
+   "conductivityWmK": 0.25,
+   "expansionPerK6": 47.0,
+   "specificHeatJkgK": 1340
+  }
+ },
+ "materialNote": "Typical room-temperature values for early sizing. Confirm with supplier data before release."
+}

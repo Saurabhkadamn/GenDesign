@@ -1,0 +1,252 @@
+"""Runs design jobs: rebuild, compare, simulate, export, inspect and chat.
+
+Every job is a row in the database. A job moves one bounded step at a time and
+saves its state after each step, so it survives a restart and fits inside a
+hosted function's time limit.
+"""
+import asyncio
+import hashlib
+import logging
+import mimetypes
+from uuid import uuid4
+
+from .. import db
+from ..config import settings
+from ..execution import ExecutionFailure, SandboxExpired, executor
+from . import model as rules
+
+log = logging.getLogger("forma.studio")
+CAD_SECONDS = 240
+TYPES = {"glb": "model/gltf-binary", "json": "application/json", "step": "model/step", "stl": "model/stl", "3mf": "model/3mf"}
+_tasks: dict[str, asyncio.Task] = {}
+
+
+# ---- reading ---------------------------------------------------------------
+async def current(project_id, number=None):
+    """The open revision, or an empty design."""
+    if number is None:
+        design = await db.one("designs", {"project_id": f"eq.{project_id}"}, required=False)
+        number = design["current_number"] if design else 0
+    if not number:
+        return {"number": 0, "model": rules.empty(), "report": None, "files": {}, "changes": None}
+    return await db.one("design_revisions", {"project_id": f"eq.{project_id}", "number": f"eq.{number}"})
+
+
+async def sign(path, name=None):
+    result = await db.storage("object/sign/cad-private/" + db.object_path(path), "POST", body={"expiresIn": 600})
+    return public_storage(result.get("signedURL") or result.get("signedUrl")) + (f"&download={name}" if name else "")
+
+
+def public_storage(url):
+    return url if url.startswith("https://") else settings().storage_url + "/storage/v1" + url
+
+
+async def upload_ticket(project_id, name, size, kind):
+    """The browser sends the file straight to private storage; the API never holds it."""
+    suffix = kind.lower()
+    stored = f"{uuid4().hex}{suffix}"
+    row = (await db.insert("design_files", {"project_id": project_id, "name": name, "stored_name": stored, "bytes": size}))[0]
+    result = await db.storage("object/upload/sign/cad-private/" + db.object_path(file_path(project_id, stored)), "POST", body={})
+    return {"id": row["id"], "uploadUrl": public_storage(result["url"])}
+
+
+def file_path(project_id, stored):
+    return f"studio/{project_id}/uploads/{stored}"
+
+
+# ---- isolated CAD ----------------------------------------------------------
+async def run_cad(job, request, files=()):
+    """One isolated CAD request. Returns (result, function that reads a result file)."""
+    project_id, ex = job["project_id"], executor()
+    design = await db.one("designs", {"project_id": f"eq.{project_id}"})
+    staged = {}
+    for stored in files:
+        row = await db.one("design_files", {"stored_name": f"eq.{stored}", "project_id": f"eq.{project_id}"}, required=False)
+        if not row:
+            raise rules.EditError(f"The file '{stored}' is not part of this project.")
+        staged["uploads/" + stored] = await db.storage_bytes(file_path(project_id, stored))
+    scope = hashlib.sha256(f"forma-studio:{project_id}".encode()).hexdigest()[:32]
+    staged["studio.json"] = to_json({**request, "cacheScope": scope})
+    staged["identity.json"] = to_json({"runtime": settings().runtime_version})
+    name = design["sandbox"]
+    for attempt in (1, 2):
+        if not name:
+            name = f"forma-studio-{project_id.replace('-', '')[:20]}-{uuid4().hex[:8]}"
+            await ex.create(name)
+            await db.update("designs", {"sandbox": name}, project_id=project_id)
+        try:
+            await ex.stage(name, staged)
+            receipt = await ex.execute(name, "studio", CAD_SECONDS)
+            break
+        except SandboxExpired:
+            name = None
+            if attempt == 2:
+                raise
+    if receipt["exitCode"]:
+        # The process is gone, so say which feature was being built when it stopped.
+        lines = [x for x in receipt.get("diagnostic", "").splitlines() if x.startswith("Forma feature: ")]
+        where = f" while building '{lines[-1][15:]}'" if lines else ""
+        log.warning("studio_worker_failed", extra={"job": job["id"], "exit_code": receipt["exitCode"]})
+        reason = "took too long" if receipt.get("timedOut") else "stopped unexpectedly"
+        return {"status": "failed", "message": f"The geometry engine {reason}{where}. The design was not changed.",
+                "files": [], "diagnostic": receipt.get("diagnostic", "")[-1500:]}, None
+    import json
+
+    async def read(filename):
+        return await ex.read(name, filename)
+    return json.loads(await read("studio-result.json")), read
+
+
+def to_json(value):
+    import json
+    return json.dumps(value, allow_nan=False).encode()
+
+
+async def keep(job, result, read):
+    """Copy result files to private storage. Returns {name: path}."""
+    async def one(item):
+        path = f"studio/{job['project_id']}/{job['id']}/{item['name']}"
+        kind = TYPES.get(item["name"].rsplit(".", 1)[-1]) or mimetypes.guess_type(item["name"])[0] or "application/octet-stream"
+        await db.storage("object/cad-private/" + db.object_path(path), "POST", content=await read(item["name"]), content_type=kind)
+        return item["name"], path
+    return dict(await asyncio.gather(*(one(i) for i in result.get("files", []))))
+
+
+def report_of(result):
+    return {k: v for k, v in result.items() if k not in ("changes", "files", "status")}
+
+
+async def evaluate(job, before, after):
+    """Rebuild a changed design and compare it with the saved report of the open one."""
+    request = {"action": "evaluate", "model": after}
+    if before:
+        request["before"] = before
+    return await run_cad(job, request, rules.files_used(after))
+
+
+# ---- jobs ------------------------------------------------------------------
+async def start(project_id, owner, kind, request):
+    job = await db.rpc("start_design_job", {"p_project": project_id, "p_owner": owner, "p_kind": kind,
+                                            "p_request": request, "p_environment": settings().environment})
+    try:
+        await launch(job)
+    except Exception:
+        await db.update("design_jobs", {"status": "failed", "result": {"message": "The job could not be started. Try again."}},
+                        id=job, status="queued")
+        raise
+    return job
+
+
+async def launch(job_id):
+    if settings().executor == "local":
+        task = asyncio.get_running_loop().create_task(drive(job_id))
+        _tasks[job_id] = task
+        task.add_done_callback(lambda _: _tasks.pop(job_id, None))
+        return
+    from vercel import workflow
+    from ..workflows import studio_workflow
+    await workflow.start(studio_workflow, job_id=job_id, worker=uuid4().hex)
+
+
+async def drive(job_id, worker=None):
+    """In-process scheduler for private servers. Hosted runs use Vercel Workflow."""
+    worker = worker or uuid4().hex
+    while await advance(job_id, worker) == "next":
+        pass
+
+
+async def resume_after_restart():
+    """Private servers: a job left running by a stopped API continues from its saved step."""
+    rows = await db.rest("design_jobs", params={"status": "in.(queued,running)", "environment": f"eq.{settings().environment}",
+                                                "select": "id"})
+    for row in rows:
+        await db.update("design_jobs", {"status": "queued", "worker": None}, id=row["id"])
+        await launch(row["id"])
+
+
+async def advance(job_id, worker):
+    """One bounded step. Returns 'next' or 'done'."""
+    if not await db.rpc("claim_design_job", {"p_job": job_id, "p_worker": worker, "p_environment": settings().environment}):
+        return "done"
+    job = await db.one("design_jobs", {"id": f"eq.{job_id}"})
+    try:
+        if job["kind"] == "chat":
+            from .agent import step
+            outcome = await step(job)
+        else:
+            outcome = await STEPS[job["kind"]](job)
+    except rules.EditError as exc:
+        outcome = failed(str(exc))
+    except ExecutionFailure as exc:
+        outcome = failed(str(exc))
+    except Exception as exc:
+        from ..models import ModelFailure
+        if isinstance(exc, ModelFailure):
+            outcome = failed(str(exc))
+        else:
+            log.exception("studio_job_failed")
+            outcome = failed("The job stopped because of an internal error. The design was not changed.")
+    if outcome.get("state") is not None:
+        saved = await db.rpc("save_design_job", {"p_job": job_id, "p_worker": worker, "p_state": outcome["state"],
+                                                 "p_progress": outcome.get("progress")})
+        return "next" if saved else "done"
+    reply = outcome.get("reply")
+    if job["kind"] == "chat" and outcome["status"] == "failed":
+        reply = outcome["result"]["message"]
+    await db.rpc("finish_design_job", {"p_job": job_id, "p_worker": worker, "p_status": outcome["status"],
+                                       "p_result": outcome["result"], "p_revision": outcome.get("revision"), "p_reply": reply})
+    return "done"
+
+
+def failed(message, **extra):
+    return {"status": "failed", "result": {"message": message, **extra}}
+
+
+async def change(job, save):
+    """A person's own edit from the feature tree or parameter table."""
+    base, request = await current(job["project_id"], job["base_number"]), job["request"]
+    after = rules.apply(base["model"], request["operations"])
+    result, read = await evaluate(job, base["report"], after)
+    if result["status"] != "done":
+        return failed(result["message"])
+    files = await keep(job, result, read)
+    outcome = {"status": "done", "result": {"changes": result.get("changes"), "report": report_of(result), "files": files}}
+    if save:
+        outcome["revision"] = {"author": "user", "message": request.get("message") or "Edited the design", "model": after,
+                               "report": report_of(result), "changes": result.get("changes"), "files": files}
+        outcome["result"] = {"changes": result.get("changes")}
+    return outcome
+
+
+async def simulate(job):
+    base = await current(job["project_id"], job["base_number"])
+    index = rules.find(base["model"]["studies"], "id", job["request"]["study"], "study")
+    study = {**base["model"]["studies"][index], **({"quality": job["request"]["quality"]} if job["request"].get("quality") else {})}
+    result, read = await run_cad(job, {"action": "simulate", "model": base["model"], "study": study}, rules.files_used(base["model"]))
+    if result["status"] != "done":
+        return failed(result["message"])
+    return {"status": "done", "result": {"study": result["study"], "files": await keep(job, result, read)}}
+
+
+async def export(job):
+    base = await current(job["project_id"], job["base_number"])
+    result, read = await run_cad(job, {"action": "export", "model": base["model"], "formats": job["request"]["formats"],
+                                       "name": job["request"]["name"]}, rules.files_used(base["model"]))
+    if result["status"] != "done":
+        return failed(result["message"])
+    return {"status": "done", "result": {"exports": result["exports"], "files": await keep(job, result, read)}}
+
+
+async def inspect(job):
+    row = await db.one("design_files", {"id": f"eq.{job['request']['file']}", "project_id": f"eq.{job['project_id']}"})
+    result, _ = await run_cad(job, {"action": "inspect_file", "file": row["stored_name"]}, [row["stored_name"]])
+    if result["status"] != "done":
+        await db.update("design_files", {"summary": {"usable": False, "message": result["message"]}}, id=row["id"])
+        return failed(result["message"])
+    summary = {k: v for k, v in result.items() if k not in ("files", "seconds", "status")}
+    await db.update("design_files", {"summary": summary}, id=row["id"])
+    return {"status": "done", "result": {"file": row["id"], "summary": summary}}
+
+
+STEPS = {"evaluate": lambda job: change(job, True), "preview": lambda job: change(job, False), "simulate": simulate,
+         "export": export, "inspect": inspect}

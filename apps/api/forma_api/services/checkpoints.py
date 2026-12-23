@@ -70,7 +70,10 @@ def checkpoint_database_url(database_url: str) -> str:
             "LangGraph checkpoints require the Supabase session pooler or direct connection; "
             "the dedicated transaction pooler does not support query pipelining."
         )
-    options["sslmode"] = "require"
+    # A database inside a private network may run without TLS, but only when the
+    # operator says so. Hosted databases always need an encrypted connection.
+    plain = os.getenv("FORMA_DATABASE_TLS", "require") == "disable" and os.getenv("VERCEL") != "1"
+    options["sslmode"] = "disable" if plain else "require"
     return make_conninfo(**options)
 
 

@@ -1,0 +1,53 @@
+# Forma on your own server. Read README.md in this folder first.
+name: forma
+services:
+  database-setup:
+    build: { context: ../.., dockerfile: deploy/onprem/api.Dockerfile }
+    image: forma-api
+    env_file: .env
+    command: ["python", "setup_database.py"]
+    networks: [supabase]
+    restart: "no"
+
+  cad-worker:
+    build: { context: ../.., dockerfile: deploy/onprem/cad.Dockerfile }
+    image: forma-cad
+    network_mode: none # generated CAD code can never reach your network
+    volumes: ["work:/work", "cad:/job"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${CAD_MEMORY:-8g}
+    pids_limit: 256
+    healthcheck: { test: ["CMD", "test", "-s", "/work/runtime-version"], interval: 5s, retries: 24 }
+    restart: unless-stopped
+
+  api:
+    image: forma-api
+    env_file: .env
+    environment: { FORMA_EXECUTOR: local, FORMA_WORK_DIR: /work, LANGSMITH_TRACING: "false" }
+    depends_on:
+      database-setup: { condition: service_completed_successfully }
+      cad-worker: { condition: service_healthy }
+    volumes: ["work:/work"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [supabase, inside]
+    restart: unless-stopped
+
+  web:
+    build: { context: ../.., dockerfile: deploy/onprem/web.Dockerfile }
+    image: forma-web
+    depends_on: [api]
+    ports: ["127.0.0.1:3000:3000"] # your HTTPS proxy sits in front of this
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [inside]
+    restart: unless-stopped
+
+networks:
+  inside:
+  supabase: { external: true, name: "${SUPABASE_NETWORK:-supabase_default}" }
+volumes:
+  work:
+  cad:

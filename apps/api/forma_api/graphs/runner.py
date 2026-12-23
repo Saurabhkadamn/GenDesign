@@ -165,6 +165,9 @@ async def dispatch_run(run_id: str, resume: dict | None = None) -> str | None:
         return await dispatch_research(run,resume)
     if run["workflow_id"] or run["status"] != "queued":
         return
+    if settings().executor == "local":
+        from ..services.local_scheduler import start_run
+        return await start_run(run, resume)
     started = await workflow.start(design_workflow, run_id=run_id,
         worker=uuid4().hex, resume=resume, research=run.get("research_mode", False))
     await db.rest("runs", "PATCH", params={"id": f"eq.{run_id}", "workflow_id": "is.null"},

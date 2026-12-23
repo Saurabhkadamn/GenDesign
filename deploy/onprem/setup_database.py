@@ -1,0 +1,31 @@
+"""Bring the database up to date. Safe to run again: finished steps are skipped."""
+import asyncio
+import os
+from pathlib import Path
+
+import psycopg
+
+from forma_api.services.checkpoints import checkpoint_database_url, setup_and_harden
+
+
+def migrate(folder):
+    with psycopg.connect(checkpoint_database_url(os.environ["SUPABASE_DATABASE_URL"])) as connection:
+        connection.execute("select pg_advisory_lock(727001)")
+        connection.execute("create table if not exists public.forma_migrations(name text primary key, applied_at timestamptz default now())")
+        connection.execute("alter table public.forma_migrations enable row level security")
+        connection.execute("revoke all on public.forma_migrations from public, anon, authenticated")
+        connection.commit()
+        done = {row[0] for row in connection.execute("select name from public.forma_migrations")}
+        for path in sorted(folder.glob("*.sql")):
+            if path.name in done:
+                continue
+            with connection.transaction():  # one migration is applied completely or not at all
+                connection.execute(path.read_text(encoding="utf-8"), prepare=False)
+                connection.execute("insert into public.forma_migrations(name) values(%s)", (path.name,))
+            print("applied", path.name, flush=True)
+
+
+if __name__ == "__main__":
+    migrate(Path(__file__).with_name("migrations"))
+    asyncio.run(setup_and_harden())
+    print("The database is ready.")

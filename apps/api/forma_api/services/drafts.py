@@ -97,5 +97,5 @@ async def signed_download(run, name, candidate_hash):
     )
     url = result.get("signedURL", result.get("signedUrl"))
     return {
-        "url": url if url.startswith("https://") else settings().supabase_url + "/storage/v1" + url
+        "url": url if url.startswith("https://") else settings().storage_url + "/storage/v1" + url
     }

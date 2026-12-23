@@ -11,7 +11,7 @@ from . import db, models, repository as repo
 from .config import settings
 from .contracts import AppSettings, ChatRequest, ResumeRequest, SessionView, TERMINAL, Project, WorkspaceState, Run, ModelConfigView, ModelOptions
 from .security import clear_session, encrypt_secret, encrypt_secret_set, require_profile, same_origin, set_session
-from .providers.openai_compatible import base_url as compatible_base_url
+from .providers.openai_compatible import base_url as compatible_base_url, is_private_endpoint
 from .providers.capabilities import validate_candidate
 from .drawing_contracts import DrawingRequest, DrawingSubmission
 
@@ -406,6 +406,8 @@ async def dispatch(path: str, request: Request, response: Response):
                     encrypted, hint = encrypt_secret_set(api_keys, role), "••••" + api_keys[0][-4:]
                 elif old:
                     encrypted, hint = old["encrypted_key"], old["key_hint"]
+                elif is_private_endpoint(base_url or ""):
+                    encrypted, hint = encrypt_secret("not-needed", role), "no key"
                 else:
                     raise HTTPException(400, "Enter an API key for the first connection.")
             elif data.get("apiKey"):
@@ -413,6 +415,9 @@ async def dispatch(path: str, request: Request, response: Response):
                 encrypted, hint = encrypt_secret(key, role), "••••" + key[-4:]
             elif old:
                 encrypted, hint = old["encrypted_key"], old["key_hint"]
+            elif provider == "openai_compatible" and is_private_endpoint(base_url):
+                # Ollama, vLLM and similar servers on your own network often have no key.
+                encrypted, hint = encrypt_secret("not-needed", role), "no key"
             else:
                 raise HTTPException(400, "Enter an API key for the first connection.")
             context_length = data.get('contextLength')

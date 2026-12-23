@@ -1,0 +1,17 @@
+.git
+.forma-local
+**/.env*
+!**/.env.example
+**/.venv
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+.uv-cache
+.workflow-data
+.vercel
+docs
+reports
+research_notes
+test-results
+tmp

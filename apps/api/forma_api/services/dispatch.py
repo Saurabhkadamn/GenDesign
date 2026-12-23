@@ -7,6 +7,9 @@ from ..config import settings
 
 
 async def dispatch_research(run, resume=None):
+    if settings().executor == "local":
+        from .local_scheduler import dispatch_research_locally
+        return await dispatch_research_locally(run, resume)
     from vercel._internal.workflow import world as w, serialization as ser
     from ..workflows import design_workflow
 

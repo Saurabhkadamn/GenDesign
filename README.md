@@ -16,6 +16,12 @@ This is a shared testing workspace: other visitors can see its projects, so **do
 
 If the shared run allowance has been used, try later or [contact the maintainer](https://github.com/Saurabhkadamn) for individual access. A healthy website does not guarantee that an AI provider or CAD build will succeed for every request.
 
+## Design Studio
+
+The Studio adds an editable feature tree, click-to-edit 3D view, design rules, simulation, and import and export. See
+[what it does and its limits](docs/DESIGN_STUDIO.md). To run Forma on your own server with your own AI model, see
+[deploy/onprem](deploy/onprem/README.md).
+
 ## How Forma is built
 
 | Layer | Responsibility |

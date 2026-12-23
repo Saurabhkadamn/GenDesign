@@ -1,4 +1,4 @@
-"""Vercel sandbox execution contracts. Generated code never runs in the API."""
+"""CAD execution contracts, hosted or on private servers. Generated code never runs in the API."""
 import ast
 import hashlib
 import io
@@ -74,14 +74,23 @@ def validate_files(files):
     if sum(len(data) for data in files.values()) > 120 * 1024 * 1024:
         raise ExecutionFailure("Workspace transfer exceeds 120 MB")
     for path, data in files.items():
-        if len(data) > MAX_FILE or ".." in path or "//" in path or not re.fullmatch(r"(manifest|requirements|identity|query)\.json|[A-Za-z][A-Za-z0-9_-]{0,63}\.step|(parts|assemblies|calculations)/[A-Za-z0-9_/-]+\.py", path):
+        if len(data) > MAX_FILE or ".." in path or "//" in path or not re.fullmatch(r"(manifest|requirements|identity|query|studio)\.json|uploads/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[a-z0-9]{2,5}|[A-Za-z][A-Za-z0-9_-]{0,63}\.step|(parts|assemblies|calculations)/[A-Za-z0-9_/-]+\.py", path):
             raise ExecutionFailure("Invalid workspace transfer")
 
 
 def filename(value):
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf)", value):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj)", value):
         raise ExecutionFailure("Invalid artifact filename")
     return value
+
+
+def validate_command(operation, timeout, request_key=""):
+    if operation not in {"build", "validate", "calculate", "measure", "studio"}:
+        raise ExecutionFailure("Unsupported CAD operation")
+    if not isinstance(timeout, int) or not 1 <= timeout <= 300:
+        raise ExecutionFailure("CAD operation timeout is outside its isolated boundary")
+    if request_key and not re.fullmatch(r"[a-f0-9]{64}", request_key):
+        raise ExecutionFailure("Invalid CAD operation request key")
 
 
 class VercelExecutor:
@@ -175,12 +184,7 @@ class VercelExecutor:
         scheduling step. If this request has an uncertain outcome, inspect the
         sandbox's processes and receipt before deciding whether to start again.
         """
-        if operation not in {"build", "validate", "calculate", "measure"}:
-            raise ExecutionFailure("Unsupported CAD operation")
-        if not isinstance(timeout, int) or not 1 <= timeout <= 300:
-            raise ExecutionFailure("CAD operation timeout is outside its isolated boundary")
-        if request_key and not re.fullmatch(r"[a-f0-9]{64}", request_key):
-            raise ExecutionFailure("Invalid CAD operation request key")
+        validate_command(operation, timeout, request_key)
         from vercel import sandbox
 
         async with self.sdk_session(read_timeout=120):
@@ -294,6 +298,9 @@ class VercelExecutor:
 
 
 def executor() -> Executor:
+    if settings().executor == "local":
+        from .local_execution import FolderExecutor
+        return FolderExecutor(settings().work_dir)
     return VercelExecutor()
 
 

@@ -17,6 +17,7 @@ import httpx
 from langsmith import traceable
 
 from .. import db
+from ..config import settings
 from ..tracing import sanitize
 from .openrouter import ModelFailure, _recover_text_tool_call, _tool_protocol_retry_result
 from .cooldown import with_cooldown
@@ -86,12 +87,19 @@ if not any(isinstance(item, _RedactSensitiveHttpxURL) for item in _httpx_logger.
     _httpx_logger.addFilter(_RedactSensitiveHttpxURL())
 
 
+def is_private_endpoint(value: str) -> bool:
+    """A model server on this machine, or one the operator listed by host name."""
+    host = (urlsplit(value).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1", *settings().private_model_hosts}
+
+
 def base_url(config: dict) -> str:
     value = (config.get("base_url") or os.getenv("OPENAI_COMPATIBLE_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
     parsed = urlsplit(value)
-    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    local = is_private_endpoint(value)
     if parsed.scheme != "https" and not local:
-        raise ModelFailure("configuration", "An external provider base URL must use HTTPS.")
+        raise ModelFailure("configuration", "An external provider base URL must use HTTPS. "
+                           "For a model server on your own network, add its host to FORMA_PRIVATE_MODEL_HOSTS.")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ModelFailure("configuration", "The provider base URL cannot contain credentials or query parameters.")
     if not parsed.netloc:

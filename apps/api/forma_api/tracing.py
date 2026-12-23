@@ -21,6 +21,8 @@ def sanitize(value, secrets=()):
     if isinstance(value, (list, tuple)):
         return [sanitize(v, secrets) for v in value]
     if isinstance(value, str):
+        if value.startswith("data:image/"):
+            return "[PICTURE REMOVED]"
         value = TOKEN.sub("[REDACTED]", SIGNED.sub("[SIGNED URL REMOVED]", value))
         for secret in secrets:
             if secret and len(secret) >= 6:

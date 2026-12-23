@@ -23,3 +23,10 @@ supabase/.temp/
 .vercel
 .env*
 !**/.env.example
+
+# Local trial data (npm run local)
+.forma-local/
+
+# Private notes, never published
+/reports/
+/research_notes/

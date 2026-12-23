@@ -16,10 +16,10 @@ beforeAll(async () => {
   grant usage on schema public,auth,storage to anon,authenticated,service_role;grant execute on function auth.uid() to authenticated;
   create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
   await db.exec(
-    readFileSync('supabase/migrations/20260831021659_initial_cad_workspace.sql', 'utf8'),
+    readFileSync('supabase/migrations/20260831134432_initial_cad_workspace.sql', 'utf8'),
   );
-  await db.exec(readFileSync('supabase/migrations/20260831181720_python_services_runtime.sql', 'utf8'));
-  await db.exec(readFileSync('supabase/migrations/20260901010000_cloud_artifact_staging.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20260831191943_python_services_runtime.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20260831201316_cloud_artifact_staging.sql', 'utf8'));
   await db.exec(readFileSync('supabase/migrations/20261001073730_native_assembly_bom_artifacts.sql', 'utf8'));
   await db.query('insert into auth.users(id) values($1),($2)', [alice, bob]);
   await db.query(
