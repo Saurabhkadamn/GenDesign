@@ -73,7 +73,8 @@ The older chat engine does not count cost, so workspaces with an AI limit cannot
 6. For Google sign-in: set up the Google provider in Supabase, add `https://your-address/api/auth/callback` to its redirect
    addresses, and set `FORMA_GOOGLE_SIGN_IN=true`. This part has not been tried with a real Google account yet.
 7. Read `/terms`, `/privacy` and `/refunds`, and let a lawyer check them. They are drafts. Set `FORMA_LEGAL_NAME`,
-   `FORMA_LEGAL_PLACE` and `FORMA_SUPPORT_EMAIL`; until then each page says that it is a draft. Then set `FORMA_PUBLIC_SITE=true`.
+   `FORMA_LEGAL_PLACE` and `FORMA_SUPPORT_EMAIL`; until then each page says that it is a draft. On Vercel the
+   public pages are shown unless you set `FORMA_PUBLIC_SITE=false`. On your own server they are hidden unless you set it to `true`.
 8. Set `CRON_SECRET`, and look in Settings the next day whether a backup was made.
 
 ## Try it on your computer

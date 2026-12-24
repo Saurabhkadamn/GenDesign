@@ -89,6 +89,11 @@ def google_ready() -> bool:
     return os.getenv("FORMA_GOOGLE_SIGN_IN", "").lower() == "true"
 
 
+def public_site() -> bool:
+    """The website for visitors. Without a setting it is shown only on the hosted version, which runs on Vercel."""
+    return (os.getenv("FORMA_PUBLIC_SITE") or str(os.getenv("VERCEL") == "1")).lower() == "true"
+
+
 async def signups_open() -> bool:
     row = await db.one("app_settings", {"id": "eq.true"})
     return bool(row["settings"].get("signupsOpen"))
@@ -116,7 +121,7 @@ async def ask_auth(path, body, message):
 async def options():
     if not settings().configured:
         return {"signups": False, "google": False, "public": False, "plans": []}
-    public = os.getenv("FORMA_PUBLIC_SITE", "").lower() == "true"
+    public = public_site()
     return {"signups": await signups_open(), "google": google_ready(), "public": public, "plans": await price_list() if public else []}
 
 

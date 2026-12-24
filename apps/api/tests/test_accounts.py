@@ -236,3 +236,13 @@ async def test_the_reserved_cost_comes_back_only_when_nothing_was_charged(monkey
     monkeypatch.setattr(models, "turn", down)
     await service.advance("j", "w")
     assert ("settle_ai" in [n for n, _ in studio.money]) == returned
+
+
+def test_visitors_see_the_website_only_on_the_hosted_version(monkeypatch):
+    for setting, vercel, shown in ((None, None, False), (None, "1", True), ("", "1", True), ("false", "1", False), ("true", None, True)):
+        for name, value in (("FORMA_PUBLIC_SITE", setting), ("VERCEL", vercel)):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        assert accounts.public_site() is shown
