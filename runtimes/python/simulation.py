@@ -361,7 +361,7 @@ def solve_buckling(study, count):
     g = fem.geometric(study.grid, fields)
     negative = fem.Operator(study.grid, None, 3, [], g.special_cells, -g.special, None)
     values, vectors, error = fem.eigen(negative, solution["operator"], count, solution["multigrid"].cycle, True)
-    good = values > 1e-12 * max(abs(values).max(), 1e-30)
+    good = (values > 1e-12 * max(abs(values).max(), 1e-30)) & (error < 0.5)  # a shape with half its forces wrong is no shape
     if not good.any():
         raise FeatureError("This loading does not press the part in a way that can make it buckle.")
     return 1 / values[good], vectors[:, good], error[good], solution

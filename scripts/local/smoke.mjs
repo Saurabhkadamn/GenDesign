@@ -557,7 +557,7 @@ try {
       id,
       componentId,
       title: id,
-      autoDimensions: false,
+      autoDimensions: Boolean(componentId),
       includeBom: !componentId,
       views: [
         { id: 'front', kind: 'front' },
@@ -575,6 +575,7 @@ try {
       drawn &&
         drawn.sheets.every((s) => !s.issues.length) &&
         ['pdf', 'dxf', 'svg'].every((e) => state.view[`drawing-whole.${e}`]) &&
+        drawn.sheets[0].dimensions.length > 3 &&
         drawn.sheets[1].primitives.some((p) => p.text === 'SV-1'),
       `${job.seconds.toFixed(1)} s ${job.result?.message ?? ''}`,
     );
@@ -594,6 +595,16 @@ try {
         job.result.message ||
         'all'
       }`,
+    );
+
+    const mixed = await run('exports', { base: base2, formats: ['flat_dxf', 'step'] });
+    check(
+      'an unsuitable format does not cancel the others',
+      mixed.status === 'done' &&
+        !mixed.result.exports[0].name &&
+        mixed.result.exports[1].ok &&
+        Object.keys(mixed.links).length === 1,
+      mixed.result.exports?.[0].note ?? mixed.result.message ?? '',
     );
 
     const send = async (name, bytes) => {

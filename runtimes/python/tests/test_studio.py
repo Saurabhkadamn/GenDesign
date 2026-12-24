@@ -216,6 +216,18 @@ def test_clash_is_found_and_can_be_intended(tmp_path, monkeypatch):
     assert run(tmp_path, monkeypatch, model)["interference"]["status"] == "passed"
 
 
+def test_one_unsuitable_format_does_not_cancel_the_others(tmp_path, monkeypatch):
+    plain_box = design(f("plate", "box", length=30, width=20, height=5))
+    result = run(tmp_path, monkeypatch, plain_box, action="export", formats=["step", "flat_dxf", "stl"], name="plate")
+    assert result["status"] == "done", result
+    assert [(e["format"], e["name"], e["ok"]) for e in result["exports"]] == [
+        ("step", "plate.step", True), ("flat_dxf", None, False), ("stl", "plate.stl", True)]
+    assert "no bent sheet" in result["exports"][1]["note"]
+    assert {x["name"] for x in result["files"]} == {"plate.step", "plate.stl"}
+    alone = run(tmp_path, monkeypatch, plain_box, action="export", formats=["flat_dxf"], name="plate")
+    assert alone["status"] == "failed" and "no bent sheet" in alone["message"]
+
+
 def test_flat_pattern_export(tmp_path, monkeypatch):
     sheet = design(SIMPLE["bent sheet"][0][0])
     result = run(tmp_path, monkeypatch, sheet, action="export", formats=["flat_dxf", "step"], name="cover")

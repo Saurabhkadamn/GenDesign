@@ -62,7 +62,7 @@ export type StudyResult = {
 export type Job = {
   id: string; kind: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; progress?: string | null; base_number: number; created_at: string;
   request: { study?: string };
-  result: { message?: string; changes?: Changes; report?: Report; study?: StudyResult; exports?: { name: string; format: string; ok: boolean; note?: string }[]; usage?: { model: string; input: number; cached: number; output: number; cost?: number }; summary?: Record<string, Json> } | null;
+  result: { message?: string; changes?: Changes; report?: Report; study?: StudyResult; exports?: { name: string | null; format: string; ok: boolean; note?: string }[]; usage?: { model: string; input: number; cached: number; output: number; cost?: number }; summary?: Record<string, Json> } | null;
   links?: Record<string, string>;
 };
 export type UploadFile = { id: string; name: string; stored_name: string; bytes: number; summary: Record<string, Json> | null };

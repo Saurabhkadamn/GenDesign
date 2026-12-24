@@ -47,6 +47,28 @@ class Faces:
             return {"kind": reference["kind"], "problem": str(exc)}
         return {"kind": feature["kind"], "origin": feature["origin"], "direction": feature["direction"], "featureId": feature["id"]}
 
+    def callouts(self):
+        """Thread names and depths, which a round face alone cannot tell. "|" stands for the measured diameter."""
+        made = {f["id"]: f for f in self.engine.model["features"] if f["type"] == "hole"}
+        found = {}
+        for (part, index), feature in self.features.items():
+            hole = made.get(self.engine.bodies[self.items[part]["body"]].owners[index])
+            if not hole or feature["kind"] != "cylinder":
+                continue
+            values = hole["inputs"]
+            thread = values.get("size", "custom")
+            depth = values.get("depth")
+            depth = None if depth in (None, "") else self.engine.number(depth, "Depth")
+            drilled = abs(feature["span"][1] - feature["span"][0])
+            before, after = "", ""
+            if thread != "custom" and values.get("fit") == "tapped":
+                before, after = f"{thread} (", ")"
+            if depth and drilled <= depth + 1e-3 and not values.get("head_diameter"):
+                after += f" x {round(depth, 3):g} deep"
+            if before or after:
+                found[feature["id"]] = before + "|" + after
+        return found
+
     def listed(self, features):
         """What a person can choose from, each with the reference that will be saved."""
         rows, groups, seen = [], {}, set()
@@ -99,7 +121,8 @@ def draw(engine, items, sheets, output, title="Design"):
                              for row in sheet.get(section, [])]
         specs.append(spec)
     document = generate_drawings(shapes, {**manifest, "drawings": specs}, {}, parts,
-                                 occurrence_shapes={i["id"]: i["shape"] for i in items}, validated_occurrences=accepted)
+                                 occurrence_shapes={i["id"]: i["shape"] for i in items}, validated_occurrences=accepted,
+                                 callouts={k: v.callouts() for k, v in known.items()})
     files = [a["name"] for a in export_drawings(document, output)]
     rows = []
     for sheet in document["sheets"]:

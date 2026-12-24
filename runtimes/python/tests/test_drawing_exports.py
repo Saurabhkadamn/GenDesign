@@ -4,6 +4,7 @@ import importlib.util
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import cadquery as cq
 import ezdxf
 import pytest
 from test_drawings import cylinder_ref, drawings, plate, sheet_spec
@@ -340,3 +341,106 @@ def test_plane_angle_exports_as_native_angular_dimension(tmp_path):
     assert dimension.dimtype==2
     assert dimension.get_measurement()==pytest.approx(45,abs=1e-7)
     assert dimension.get_xdata('FORMA')[1].value==pytest.approx(45,abs=1e-7)
+
+
+def finished(shape, tmp_path, **changes):
+    """Draw one part with automatic sizes, export it, and check the DXF against the measured sizes."""
+    sheet = drawings.generate_sheet(shape, {"id": "plate"}, sheet_spec(**changes), {})
+    artifacts = exporter.export_drawings({"sheets": [sheet]}, tmp_path)
+    assert len(artifacts) == 3, sheet["issues"]
+    scales = {v["id"]: v["sheetTransform"]["scale"] for v in sheet["views"]}
+    values = {d["id"]: (d["value"], scales[d["viewId"]]) for d in sheet["dimensions"]}
+    entities = list(ezdxf.readfile(tmp_path / "drawing-plate.dxf").modelspace().query("DIMENSION"))
+    assert len(entities) == len(values)
+    for entity in entities:
+        value, scale = values[entity.get_xdata("FORMA")[0].value]
+        assert entity.get_measurement() / scale == pytest.approx(value, abs=1e-6)
+    return sheet, [d["text"] for d in sheet["dimensions"]]
+
+
+def test_faces_on_one_centre_line_no_longer_block_the_drawing(tmp_path):
+    """A bearing seat: a small bore and a larger one on the same axis."""
+    block = cq.Workplane("XY").box(80, 80, 30).faces(">Z").workplane().cboreHole(40, 52, 15).val()
+    _, texts = finished(block, tmp_path)
+    assert texts.count("Ø40") == 1 and texts.count("Ø52") == 1
+
+
+@pytest.mark.parametrize("axis", ["X", "Y", "Z"])
+def test_a_stepped_shaft_gets_its_diameters_and_lengths(tmp_path, axis):
+    points = [(0, 0), (0, 12.5), (23, 12.5), (23, 16), (157, 16), (157, 12.5), (245, 12.5), (245, 0)]
+    shaft = cq.Workplane("XY").polyline(points).close().revolve(360, (0, 0, 0), (1, 0, 0))
+    turn = {"X": None, "Y": (0, 0, 1), "Z": (0, 1, 0)}[axis]
+    shaft = shaft.rotate((0, 0, 0), turn, 90) if turn else shaft
+    sheet, texts = finished(shaft.val(), tmp_path)
+    assert {"2× Ø25", "Ø32", "245"} <= set(texts)
+    lengths = {d["value"] for d in sheet["dimensions"] if d["kind"] == "distance"}
+    assert sorted(lengths) in (pytest.approx([23, 157]), pytest.approx([88, 222]))  # from either end
+    # As large as a normal sheet allows, instead of half the size.
+    assert sheet["scale"] >= 0.5
+
+
+def test_equal_holes_on_a_circle_share_one_note(tmp_path):
+    flange = cq.Workplane("XY").circle(50).extrude(10).faces(">Z").workplane().polarArray(35, 0, 360, 6).hole(9)
+    _, texts = finished(flange.val(), tmp_path)
+    assert "6× Ø9 equally spaced on Ø70" in texts and "Ø100" in texts
+
+
+def test_a_bore_with_a_keyway_is_still_given_by_its_diameter(tmp_path):
+    hub = cq.Workplane("XY").circle(40).circle(12.5).extrude(30).cut(cq.Workplane("XY").box(8, 8, 60).translate((0, 12.5, 15)))
+    _, texts = finished(hub.val(), tmp_path)
+    assert "Ø25" in texts and "R12.5" not in texts
+
+
+def test_labels_do_not_cover_each_other_and_missing_sizes_are_said(tmp_path):
+    part = cq.Workplane("XY").box(120, 80, 12).faces(">Z").workplane().rarray(60, 40, 2, 2).hole(9).faces(">Z").workplane().hole(30)
+    part = part.edges("|Z and >X").chamfer(6)
+    sheet, _ = finished(part.val(), tmp_path)
+    boxes = []
+    for p in sheet["primitives"]:
+        if p["type"] == "text" and p["annotationId"]:
+            w = exporter.label_width(p["text"])
+            x = p["x"] - {"start": 0, "middle": w / 2, "end": w}[p["anchor"]]
+            boxes.append((x, p["y"] - 2.8, x + w, p["y"]))
+    assert len(boxes) == len(sheet["dimensions"]) >= 8
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            assert not (a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]), (a, b)
+    assert sheet["facesLeftOut"] == 2
+    assert any("2 sloped or curved faces" in p.get("text", "") for p in sheet["primitives"])
+
+
+def test_a_size_set_by_hand_replaces_the_automatic_one(tmp_path):
+    by_hand = {"id": "bore", "viewId": "top", "kind": "diameter", "reference": cylinder_ref(), "upperTolerance": 0.1, "lowerTolerance": 0}
+    sheet, texts = finished(plate(), tmp_path, dimensions=[by_hand])
+    assert len([d for d in sheet["dimensions"] if d["kind"] == "diameter"]) == 1
+
+
+def test_scales_are_written_the_usual_way():
+    assert [exporter.scale_text(x) for x in (0.4, 0.5, 0.25, 1, 2.5, 0.01)] == ["1:2.5", "1:2", "1:4", "1:1", "2.5:1", "1:100"]
+
+
+def test_a_through_hole_and_a_blind_one_get_their_own_notes(tmp_path):
+    part = cq.Workplane("XY").box(80, 40, 20).faces(">Z").workplane().pushPoints([(-20, 0)]).hole(10).faces(">Z").workplane().pushPoints([(20, 0)]).hole(10, 8)
+    _, texts = finished(part.val(), tmp_path)
+    assert texts.count("Ø10") == 2 and "2× Ø10" not in texts
+
+
+def test_the_leader_of_two_merged_bores_ends_on_metal_and_a_slot_is_located(tmp_path):
+    part = cq.Workplane("XY").box(120, 80, 20)
+    for x in (-21, 21):
+        part = part.cut(cq.Workplane("XY").center(x, 0).circle(24).extrude(10))
+    assert part.val().isValid()
+    part = part.cut(cq.Workplane("XY").center(0, -32).slot2D(30, 8).extrude(40, both=True))
+    sheet, texts = finished(part.val(), tmp_path)
+    assert "2× Ø48" in texts and "2× R4" in texts
+    # Slot centre lines, from the lowest edges of the part.
+    values = [d["value"] for d in sheet["dimensions"] if d["kind"] == "distance"]
+    for expected in (49, 71, 8):
+        assert any(v == pytest.approx(expected) for v in values), (expected, values)
+    note = next(d for d in sheet["dimensions"] if d["text"] == "2× Ø48")
+    view = next(v for v in sheet["views"] if v["id"] == note["viewId"])
+    to = view["sheetTransform"]
+    tip = next(p for p in sheet["primitives"] if p.get("annotationId") == note["id"] and p["type"] == "line")
+    x, y = (tip["x1"] - to["x"]) / to["scale"], (to["y"] - tip["y1"]) / to["scale"]
+    assert min((x + s) ** 2 + y**2 for s in (-21, 21)) == pytest.approx(24**2, rel=1e-3)
+    assert max((x + s) ** 2 + y**2 for s in (-21, 21)) >= 24**2 - 1e-3  # not inside the other bore

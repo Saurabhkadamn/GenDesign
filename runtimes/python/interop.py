@@ -394,7 +394,10 @@ def recognise(body):
 
 # ---- export ---------------------------------------------------------------
 def export(parts, output, formats, name="design", flats=None):
-    """parts: [{id, name, shape, color}]. Returns one checked record per file."""
+    """parts: [{id, name, shape, color}]. Returns one checked record per file.
+
+    A format that cannot be made gives a record without a name that says why; the other files are kept.
+    """
     from feature_engine import heal, volume, write_brep
 
     output, records = Path(output), []
@@ -420,11 +423,14 @@ def export(parts, output, formats, name="design", flats=None):
             entry["note"] = note
         records.append(entry)
 
-    for fmt in formats:
+    def make(fmt):
         if fmt in ("step", "step242"):
             path = output / (f"{name}.step" if fmt == "step" else f"{name}-ap242.step")
             Interface_Static.SetCVal_s("write.step.schema", "AP214IS" if fmt == "step" else "AP242DIS")
-            assembly = cq.Assembly(name=name)
+            title = name
+            while title in {p["id"] for p in parts}:  # a project may be called the same as one of its parts
+                title += "-assembly"
+            assembly = cq.Assembly(name=title)
             for part in parts:
                 assembly.add(part["shape"], name=part["id"], color=cq.Color(part.get("color") or "#b9c4ad"))
             assembly.export(str(path), exportType="STEP")
@@ -478,6 +484,18 @@ def export(parts, output, formats, name="design", flats=None):
             record(path, fmt, note="Front, top and right views at 1:1. Dimensions are the overall sizes.")
         else:
             raise ValueError(f"Unknown export format: {fmt}")
+
+    for fmt in formats:
+        before = len(records)
+        try:
+            make(fmt)
+        except Exception as error:  # the CAD library has its own error types
+            for entry in records[before:]:
+                (output / entry["name"]).unlink(missing_ok=True)
+            reason = str(error) if isinstance(error, ValueError) else f"This file could not be made ({type(error).__name__})."
+            records[before:] = [{"name": None, "format": fmt, "bytes": 0, "ok": False, "checked": None, "note": reason[:500]}]
+    if records and not any(r["name"] for r in records):
+        raise ValueError(" ".join(dict.fromkeys(r["note"] for r in records)))
     return records
 
 

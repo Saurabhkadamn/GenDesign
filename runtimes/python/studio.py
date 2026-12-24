@@ -370,7 +370,7 @@ def execute(root, output):
             elif action == "export":
                 from interop import export
                 result["exports"] = export(items, output, request["formats"], request.get("name", "design"), engine.flats)
-                files = [e["name"] for e in result["exports"]]
+                files = [e["name"] for e in result["exports"] if e["name"]]
             elif action == "draw":
                 from studio_drawings import draw
                 result["sheets"], files = draw(engine, items, request["model"].get("drawings", []), output, request.get("name", "Design"))

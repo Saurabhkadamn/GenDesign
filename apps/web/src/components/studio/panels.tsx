@@ -243,7 +243,9 @@ export function FilesPanel({ state, catalog, exports, busy, onUpload, onUse, onE
         <h3>Export</h3>
         <div className="st-grid">{catalog.exports.map((f) => <label key={f} className="st-check"><input type="checkbox" checked={formats.includes(f)} onChange={(e) => setFormats(e.target.checked ? [...formats, f] : formats.filter((x) => x !== f))} /><span>{label[f] ?? f}</span></label>)}</div>
         <button className="primary-btn" disabled={busy || !formats.length || !state.report?.ok} onClick={() => onExport(formats)}>Make files</button>
-        {exports?.result?.exports?.map((e) => <div key={e.name} className="st-row"><a href={exports.links?.[e.name]}>{e.name}</a><Mark status={e.ok ? 'passed' : 'failed'} /></div>)}
+        {exports?.result?.exports?.map((e) => e.name
+          ? <div key={e.name} className="st-row"><a href={exports.links?.[e.name]}>{e.name}</a><Mark status={e.ok ? 'passed' : 'failed'} /></div>
+          : <div key={e.format} className="st-row"><span>{label[e.format] ?? e.format}<br /><small className="st-muted">{e.note}</small></span><Mark status="failed" /></div>)}
         {exports && <p className="st-muted">“Pass” means {PRODUCT} opened the finished file again and its size matched the design.</p>}
       </section>
     </div>

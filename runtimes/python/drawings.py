@@ -100,6 +100,18 @@ def feature_inventory(shape):
             "f_"
             + hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
         )
+        if feature["kind"] == "cylinder":
+            axis = np.array(feature["direction"])
+            start = float(np.dot(vec(surface.Cylinder().Location()), axis))
+            u = (surface.FirstUParameter() + surface.LastUParameter()) / 2
+            v = (surface.FirstVParameter() + surface.LastVParameter()) / 2
+            point = vec(surface.Value(u, v))
+            outward = point - axis * np.dot(point, axis) - np.array(feature["origin"])
+            normal = np.array(face.normalAt(cq.Vector(*point)).toTuple())
+            feature["sweep"] = surface.LastUParameter() - surface.FirstUParameter()
+            feature["span"] = [start + surface.FirstVParameter(), start + surface.LastVParameter()]
+            feature["middle"] = point.tolist()
+            feature["hole"] = bool(np.dot(outward, normal) < 0)
         features.append(feature)
     for feature in features:
         try:
@@ -455,9 +467,11 @@ def display_value(value):
 def dimension_text(spec, measured):
     prefix = {"diameter": "Ø", "radius": "R"}.get(spec["kind"], "")
     text = (
-        prefix
+        spec.get("before", "")
+        + prefix
         + display_value(measured["value"])
         + ("°" if measured["unit"] == "deg" else "")
+        + spec.get("after", "")
     )
     if spec.get("basic"):
         return "[" + text + "]"
@@ -471,79 +485,229 @@ def dimension_text(spec, measured):
     return text
 
 
-def automatic_specs(sheet, views, features):
-    specs = []
-    for view in views:
-        if view["kind"] not in BASES:
+MAX_AUTOMATIC = 60
+MAX_STEPS = 8  # sizes in one direction; more would hide the part
+
+
+def _round_faces(features):
+    """Round faces that lie on the same axis with the same radius belong together."""
+    groups = {}
+    for f in features:
+        if f["kind"] != "cylinder":
             continue
-        for row, basis_axis in enumerate(("horizontal", "vertical")):
-            axis = "XYZ"[int(np.argmax(np.abs(view["basis"][basis_axis])))]
-            specs.append(
-                {
-                    "id": f"auto_{view['id']}_{axis}",
-                    "viewId": view["id"],
-                    "kind": "extent",
-                    "axis": axis,
-                    "offsetMm": 10 + row * 6,
-                    "automatic": True,
-                }
-            )
-        normal = unit(view["basis"]["normal"])
-        for feature in features:
-            if (
-                feature["kind"] == "cylinder"
-                and feature["fullCircle"]
-                and abs(np.dot(normal, unit(feature["direction"]))) > 1 - 1e-8
-            ):
-                specs.append(
-                    {
-                        "id": f"auto_{view['id']}_{feature['id']}",
-                        "viewId": view["id"],
-                        "kind": "diameter",
-                        "reference": {
-                            k: feature[k] for k in ("kind", "origin", "direction")
-                        },
-                        "offsetMm": 10,
-                        "automatic": True,
-                    }
-                )
-                # Locate the hole/shaft axis from actual planar support features.
-                # These are native plane-to-axis distances, not mesh coordinates.
-                for basis_axis in ("horizontal", "vertical"):
-                    axis_index = int(np.argmax(np.abs(view["basis"][basis_axis])))
-                    planes = [
-                        p
-                        for p in features
-                        if p["kind"] == "plane"
-                        and abs(unit(p["direction"])[axis_index]) > 1 - 1e-8
-                    ]
-                    if not planes:
-                        continue
-                    plane = min(planes, key=lambda p: p["origin"][axis_index])
-                    specs.append(
-                        {
-                            "id": f"pos_{view['id']}_{feature['id']}_{'XYZ'[axis_index]}",
-                            "viewId": view["id"],
-                            "kind": "distance",
-                            "axis": "XYZ"[axis_index],
-                            "reference": {
-                                k: plane[k] for k in ("kind", "origin", "direction")
-                            },
-                            "secondReference": {
-                                k: feature[k] for k in ("kind", "origin", "direction")
-                            },
-                            "offsetMm": 20,
-                            "automatic": True,
-                        }
-                    )
-    if len(specs) > 100:
-        raise ValueError(
-            "Automatic dimensions exceed 100; choose explicit dimensions or additional sheets"
-        )
-    return specs
+        d = unit(f["direction"])
+        d = d if d[np.argmax(np.abs(d))] > 0 else -d
+        key = (*np.round(d, 6), *np.round(f["origin"], 4), round(f["radiusMm"], 4), f["hole"])
+        row = groups.setdefault(key, {"feature": f, "axis": d, "origin": np.array(f["origin"]), "radius": f["radiusMm"],
+                                      "hole": f["hole"], "sweep": 0.0, "callout": "", "spans": []})
+        row["sweep"] += f["sweep"]
+        along = sorted(float(np.dot(np.array(f["direction"]), d) * x) for x in f["span"])
+        row["spans"].append(along)
+        long = f["span"][1] - f["span"][0]
+        if long > row["feature"]["span"][1] - row["feature"]["span"][0]:
+            row["feature"] = f
+    result = []
+    for g in groups.values():
+        pieces = []  # stretches of the same diameter with something else between them, such as two bearing seats
+        for low, high in sorted(g["spans"]):
+            if pieces and low <= pieces[-1][1] + 1e-3:
+                pieces[-1][1] = max(pieces[-1][1], high)
+            else:
+                pieces.append([low, high])
+        # A bore with a keyway is still a bore: past half a turn a hole is given by its diameter.
+        full = g["sweep"] >= (math.pi + 1e-3 if g["hole"] else 2 * math.pi - 1e-4)
+        result.append({**g, "pieces": pieces, "full": full})
+    return result
 
 
-def generate_sheet(shape, definition, spec, identity, bom=None):
+def automatic_specs(views, features, box, callouts=None, extents_only=False):
+    """The sizes a workshop needs first, each shown once. Returns (specs, number of sizes left out).
+
+    A size is placed in a view where it is seen true: hole diameters where the hole is a
+    circle, shaft diameters and step lengths from the side.
+    """
+    views = [v for v in views if v["kind"] in BASES]
+    specs, left_out, taken = [], 0, set()
+    low = np.array([box.xmin, box.ymin, box.zmin])
+    high = np.array([box.xmax, box.ymax, box.zmax])
+
+    def add(view, name, **spec):
+        nonlocal left_out
+        if len(specs) >= MAX_AUTOMATIC:
+            left_out += 1
+        else:
+            specs.append({"id": f"auto_{view['id']}_{name}", "viewId": view["id"], "automatic": True, **spec})
+
+    def end_on(axis):
+        return next((v for v in views if abs(np.dot(unit(v["basis"]["normal"]), axis)) > 1 - 1e-8), None)
+
+    def flat(index):
+        """A view that shows this direction of the part in its true length."""
+        return next((v for v in views if any(abs(v["basis"][k][index]) > 1 - 1e-8 for k in ("horizontal", "vertical"))), None)
+
+    def pointer(f):
+        return {k: f[k] for k in ("kind", "origin", "direction")} | {"featureId": f["id"]}
+
+    rounds = [] if extents_only else _round_faces(features)
+    for g in rounds:
+        g["callout"] = (callouts or {}).get(g["feature"]["id"], "")
+        g["along"] = next((k for k in range(3) if g["axis"][k] > 1 - 1e-8), None)
+    full = [g for g in rounds if g["full"] and g["along"] is not None]
+    outside = [g for g in full if not g["hole"]]
+    # A turned part: its largest outside diameter is the whole width of the part.
+    main = max(outside, key=lambda g: g["radius"], default=None)
+    if main:
+        across = [k for k in range(3) if k != main["along"]]
+        if any(abs(high[k] - main["origin"][k] - main["radius"]) > 1e-4
+               or abs(main["origin"][k] - low[k] - main["radius"]) > 1e-4 for k in across):
+            main = None
+
+    for view in views:
+        for direction in ("horizontal", "vertical"):
+            index = int(np.argmax(np.abs(view["basis"][direction])))
+            if index in taken or main and index != main["along"]:
+                continue
+            taken.add(index)
+            add(view, "XYZ"[index], kind="extent", axis="XYZ"[index])
+    if extents_only:
+        return specs, left_out
+
+    # Diameters. Equal holes share one note with their number.
+    steps = {}
+    for g in outside:
+        steps.setdefault((g["along"], *np.round(g["origin"], 4)), []).append(g)
+    alike = {}
+    for g in full:
+        stepped = not g["hole"] and len(steps[(g["along"], *np.round(g["origin"], 4))]) > 1
+        view = None if stepped else end_on(g["axis"])
+        g["side"] = view is None
+        g["view"] = view or next((v for v in views if any(abs(v["basis"][k][g["along"]]) > 1 - 1e-8 for k in ("horizontal", "vertical"))), None)
+        if g["view"] is None:
+            g["view"] = end_on(g["axis"])
+            g["side"] = False
+        if g["view"] is None:
+            left_out += 1
+            continue
+        # Holes share a note only when they are equally deep: a through hole and a blind one are two notes.
+        depth = tuple(np.round(g["pieces"], 3).ravel()) if g["hole"] else ()
+        alike.setdefault((g["view"]["id"], g["along"], round(g["radius"], 4), g["hole"], g["side"], g["callout"], depth), []).append(g)
+    circled = set()
+    for rows in alike.values():
+        first, count = rows[0], sum(len(g["pieces"]) for g in rows)
+        before, _, after = first["callout"].partition("|")
+        before = (f"{count}× " if count > 1 else "") + before
+        if len(rows) > 2 and main and main["along"] == first["along"]:
+            spokes = [g["origin"] - main["origin"] for g in rows]
+            reach = [float(np.linalg.norm(p)) for p in spokes]
+            u, v = (k for k in range(3) if k != main["along"])
+            turns = sorted(math.atan2(p[v], p[u]) for p in spokes)
+            gaps = [b - a for a, b in zip(turns, turns[1:])] + [turns[0] + 2 * math.pi - turns[-1]]
+            if reach[0] > 1e-3 and max(reach) - min(reach) < 1e-3 and max(gaps) - min(gaps) < 1e-4:
+                after += " equally spaced on Ø" + display_value(2 * reach[0])
+                circled |= {id(g) for g in rows}
+        add(first["view"], first["feature"]["id"], kind="diameter", reference=pointer(first["feature"]), before=before, after=after,
+            **({"across": True, "pieces": first["pieces"]} if first["side"] else {}))
+
+    # Where the holes are, measured from the lowest edge of the part, or from the middle of a turned part.
+    flats = [f for f in features if f["kind"] == "plane"]
+    levels = {}
+    for k in range(3):
+        for f in flats:
+            if abs(unit(f["direction"])[k]) > 1 - 1e-8:
+                levels.setdefault(k, {}).setdefault(round(f["origin"][k], 4), f)
+    edge = {k: rows[min(rows)] for k, rows in levels.items() if abs(min(rows) - low[k]) < 1e-3}
+    done = set()
+    # Notches and slot ends are half rounds: they need a position too, unlike rounded corners.
+    halves = [g for g in rounds if not g["full"] and g["along"] is not None and g["sweep"] > math.pi - 1e-3]
+    for g in halves:
+        g["view"] = end_on(g["axis"])
+    for g in [*full, *halves]:
+        if g is main or id(g) in circled or g["view"] is None:
+            continue
+        for k in range(3):
+            at = round(float(g["origin"][k]), 4)
+            if k == g["along"] or (k, at) in done:
+                continue
+            start = edge.get(k) or (main["feature"] if main and main["along"] == g["along"] else None)
+            basis_axes = [int(np.argmax(np.abs(g["view"]["basis"][d]))) for d in ("horizontal", "vertical")]
+            view = g["view"] if k in basis_axes else flat(k)
+            if start is None or abs(start["origin"][k] - at) < 1e-4 or abs(high[k] - at) < 1e-3:
+                continue  # on the edge itself, which the overall size already gives
+            done.add((k, at))
+            if view is None:
+                left_out += 1
+                continue
+            add(view, f"{g['feature']['id']}_{'XYZ'[k]}", kind="distance", axis="XYZ"[k], reference=pointer(start),
+                secondReference=pointer(g["feature"]), place="far")
+
+    # Steps between flat faces: shoulder lengths, thicknesses, slot widths.
+    for k, rows in levels.items():
+        inner = [at for at in sorted(rows) if abs(at - low[k]) > 1e-3 and abs(at - high[k]) > 1e-3]
+        start = edge.get(k)
+        if start is None and len(inner) > 1:
+            start = rows[inner.pop(0)]
+        elif start is None and main and main["along"] != k:
+            start = main["feature"]
+        view = flat(k)
+        if start is None or view is None:
+            left_out += len(inner)
+            continue
+        left_out += max(0, len(inner) - MAX_STEPS)
+        for at in inner[:MAX_STEPS]:
+            if abs(at - start["origin"][k]) > 1e-3:
+                add(view, f"step_{'XYZ'[k]}_{rows[at]['id']}", kind="distance", axis="XYZ"[k], reference=pointer(start),
+                    secondReference=pointer(rows[at]), place="near")
+
+    # Rounded corners.
+    corners = {}
+    for g in rounds:
+        if not g["full"]:
+            view = end_on(g["axis"])
+            if view is None:
+                left_out += 1
+            else:
+                corners.setdefault((view["id"], round(g["radius"], 3)), []).append((view, g))
+    for rows in corners.values():
+        view, g = rows[0]
+        add(view, g["feature"]["id"], kind="radius", reference=pointer(g["feature"]), before=f"{len(rows)}× " if len(rows) > 1 else "")
+    return specs, left_out
+
+
+def other_faces(shape):
+    """How many faces the automatic sizes say nothing about: sloped flats, cones and free curves."""
+    count = 0
+    for face in shape.Faces():
+        kind = face.geomType()
+        if kind == "PLANE":
+            n = np.abs(np.array(face.normalAt().toTuple()))
+            count += n.max() < 1 - 1e-8
+        else:
+            count += kind != "CYLINDER"
+    return int(count)
+
+
+def _same_size(explicit, automatic, features):
+    """True when a size the engineer placed already says what the automatic one says."""
+    if explicit["kind"] != automatic["kind"]:
+        return False
+    if automatic["kind"] in ("extent", "distance") and explicit.get("axis", "X") != automatic["axis"]:
+        return False
+    if automatic["kind"] == "extent":
+        return True
+    try:
+        for key in ("reference", "secondReference"):
+            if not automatic.get(key):
+                continue
+            a, b = resolve_reference(features, explicit[key]), resolve_reference(features, automatic[key])
+            gap = np.array(a["origin"]) - np.array(b["origin"])
+            if a["kind"] != b["kind"] or np.linalg.norm(gap) > 1e-3 or abs(a.get("radiusMm", 0) - b.get("radiusMm", 0)) > 1e-3:
+                return False
+        return True
+    except (ValueError, KeyError):
+        return False
+
+
+def generate_sheet(shape, definition, spec, identity, bom=None, callouts=None):
     features = feature_inventory(shape)
     views = []
     issues = []
@@ -556,41 +720,12 @@ def generate_sheet(shape, definition, spec, identity, bom=None):
         except (ValueError, RuntimeError) as error:
             issues.append({"id": view["id"], "kind": "view", "message": str(error)})
     view_ids = {v["id"] for v in views}
-    specs = (
-        automatic_specs(spec, views, features)
-        if spec.get("autoDimensions", True)
-        else []
-    )
-    # Explicit extent dimensions replace their automatic counterpart to avoid
-    # contradictory toleranced and untoleranced duplicate callouts.
+    specs, left_out = [], 0
+    if spec.get("autoDimensions", True):
+        specs, left_out = automatic_specs(views, features, shape.BoundingBox(), callouts, definition.get("kind") == "assembly")
+    # A size placed by the engineer replaces the automatic one, so nothing is said twice.
     explicit = spec.get("dimensions", [])
-    specs = [
-        s
-        for s in specs
-        if not any(
-            e["kind"] == s["kind"]
-            and e["viewId"] == s["viewId"]
-            and (
-                e.get("axis", "X") == s.get("axis", "X")
-                if s["kind"] == "extent"
-                else all(
-                    (e.get("reference") or {}).get(k)
-                    == (s.get("reference") or {}).get(k)
-                    for k in ("kind", "origin", "direction")
-                )
-                and (
-                    s["kind"] != "distance"
-                    or e.get("axis", "X") == s.get("axis", "X")
-                    and all(
-                        (e.get("secondReference") or {}).get(k)
-                        == (s.get("secondReference") or {}).get(k)
-                        for k in ("kind", "origin", "direction")
-                    )
-                )
-            )
-            for e in explicit
-        )
-    ]
+    specs = [s for s in specs if not any(_same_size(e, s, features) for e in explicit)]
     for annotation in [*specs, *explicit]:
         try:
             if annotation["viewId"] not in view_ids:
@@ -679,6 +814,8 @@ def generate_sheet(shape, definition, spec, identity, bom=None):
         "datums": datums,
         "controls": controls,
         "issues": issues,
+        "sizesLeftOut": left_out,
+        "facesLeftOut": other_faces(shape) if spec.get("autoDimensions", True) and definition.get("kind") != "assembly" else 0,
         "notes": spec.get("notes", []),
         "curveDeflectionMm": CURVE_DEFLECTION_MM,
         "bom": bom if spec.get("includeBom") else None,
@@ -696,11 +833,12 @@ def generate_drawings(
     *,
     occurrence_shapes=None,
     validated_occurrences=None,
+    callouts=None,
 ):
     definitions = {d["id"]: d for d in manifest["components"]}
     sheets = [
         generate_sheet(
-            shapes[s["componentId"]], definitions[s["componentId"]], s, identity, bom
+            shapes[s["componentId"]], definitions[s["componentId"]], s, identity, bom, (callouts or {}).get(s["componentId"])
         )
         for s in manifest.get("drawings", [])
     ]
@@ -741,18 +879,18 @@ def generate_drawings(
                     raise ValueError(
                         "Drawing BOM quantity disagrees with its accepted occurrence links"
                     )
-                iid = row["occurrenceIds"][0]
-                leaves = descendants(iid)
-                if not leaves:
+                # Point at the copy nearest to the viewer; the others may be hidden behind something.
+                found = [
+                    (np.array(v.Center().toTuple()), iid, leaf)
+                    for iid in row["occurrenceIds"]
+                    for leaf in descendants(iid)[:1]
+                    for v in occurrence_shapes[leaf].Vertices()
+                ]
+                if not found:
                     raise ValueError(
                         "Drawing BOM item has no independently validated geometry"
                     )
-                leaf = leaves[0]
-                placed = occurrence_shapes[leaf]
-                point = max(
-                    (np.array(v.Center().toTuple()) for v in placed.Vertices()),
-                    key=lambda p: np.dot(p, normal),
-                )
+                point, iid, leaf = max(found, key=lambda x: np.dot(x[0], normal))
                 sheet["balloons"].append(
                     {
                         "item": str(index),

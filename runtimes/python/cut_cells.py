@@ -12,11 +12,12 @@ Units: mm, N, MPa, tonne, second, kelvin, mW.
 
 from __future__ import annotations
 
+import copy
 import itertools
 
 import numpy as np
 from scipy import sparse
-from scipy.sparse.linalg import LinearOperator, cg, lobpcg, splu
+from scipy.sparse.linalg import LinearOperator, cg, splu
 
 SHAPE = np.array([[1, -3, 2], [0, 4, -4], [0, -1, 2]], float)  # 1D quadratic basis on 0..1
 SLOPE = np.array([[-3, 4, 0], [4, -8, 0], [-1, 4, 0]], float)
@@ -283,7 +284,18 @@ class Operator:
         self.scatter = sparse.csr_matrix((np.ones(len(flat)), (flat, np.arange(len(flat)))), (n, len(flat)))
         self.ghost_scatter = [sparse.csr_matrix((np.ones(g[0].size), (g[0].ravel(), np.arange(g[0].size))), (n, g[0].size))
                               for g in grid.ghosts]
+        self.ghost = GHOST
         del parts
+
+    def single(self):
+        """The same matrix in single precision: half the work, for steps that only guide the solver."""
+        other = copy.copy(self)
+        other.shared = [(cells, matrix.astype("f4")) for cells, matrix in self.shared]
+        other.special, other.ghost = self.special.astype("f4"), GHOST.astype("f4")
+        other.scatter = self.scatter.astype("f4")
+        other.ghost_scatter = [m.astype("f4") for m in self.ghost_scatter]
+        other.ghost_scale = None if self.ghost_scale is None else [np.asarray(x, "f4") for x in self.ghost_scale]
+        return other
 
     def __matmul__(self, x):
         # Works for one vector or a block of vectors; each node carries c * k numbers.
@@ -303,7 +315,8 @@ class Operator:
         out = self.scatter @ np.concatenate(pieces)
         for axis, (conn, _, _) in enumerate(grid.ghosts):
             if len(conn) and self.ghost_scale is not None:
-                local = np.einsum("ab,nbc->nac", GHOST, u[conn], optimize=True) * self.ghost_scale[axis][:, None, None]
+                local = (self.ghost @ u[conn].transpose(1, 0, 2).reshape(conn.shape[1], -1)).reshape(conn.shape[1], len(conn), wide)
+                local = local.transpose(1, 0, 2) * self.ghost_scale[axis][:, None, None]
                 out += self.ghost_scatter[axis] @ local.reshape(-1, wide)
         return out.reshape(x.shape)
 
@@ -376,6 +389,9 @@ class Multigrid:
                 x /= np.linalg.norm(x)
             self.d.append(d)
             self.top.append(1.15 * float(x @ ((a @ x) / d)))
+        # The outer solver works in full precision and checks the result, so its guide can be single.
+        self.a = [operator.single(), *(m.astype("f4") for m in self.a[1:])]
+        self.p, self.d = [m.astype("f4") for m in self.p], [d.astype("f4") for d in self.d]
 
     def smooth(self, level, b, x):
         """Chebyshev polynomial smoother; symmetric, so CG stays valid."""
@@ -395,11 +411,15 @@ class Multigrid:
             rho = new
         return x + step
 
-    def cycle(self, b, level=0):
+    def cycle(self, b):
+        scale = np.maximum(np.abs(b).max(0), 1e-300)  # keeps very small numbers inside single precision
+        return self._cycle((b / scale).astype("f4"), 0).astype(float) * scale
+
+    def _cycle(self, b, level):
         if level == len(self.p):
-            return self.solve(b)
+            return self.solve(b.astype(float)).astype("f4")
         x = self.smooth(level, b, None)
-        coarse = self.cycle(self.p[level].T @ (b - self.a[level] @ x), level + 1)
+        coarse = self._cycle(self.p[level].T @ (b - self.a[level] @ x), level + 1)
         return self.smooth(level, b, x + self.p[level] @ coarse)
 
 
@@ -644,35 +664,50 @@ def tensors(s):
     return out
 
 
-def eigen(a, b, count, preconditioner, largest, guess=None, tolerance=1e-5, limit=150):
+def eigen(a, b, count, preconditioner, largest, guess=None, limit=150):
+    """The wanted a x = value b x, by block conjugate gradients (LOBPCG), with the relative error of each."""
     rng = np.random.default_rng(3)
     size = min(count + max(4, count // 2), a.n // 4)
     x = rng.standard_normal((a.n, size))
     if guess is not None:
         x[:, :min(size, guess.shape[1])] = guess[:, :size]
     x = preconditioner(b @ x)
-    m = LinearOperator((a.n, a.n), matvec=preconditioner, matmat=preconditioner)
-    wrap = [LinearOperator((o.n, o.n), matvec=lambda v, o=o: o @ v, matmat=lambda v, o=o: o @ v) for o in (a, b)]
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        values, vectors = _lobpcg(wrap, x, m, largest, limit, count, tolerance)
-    order = np.argsort(values)[::-1 if largest else 1][:count]
-    values, vectors = values[order], vectors[:, order]
+    # Each block holds the vectors and their products with a and b, so no product is worked out twice.
+    x, values = _ritz([x], [a @ x], [b @ x], size, largest)[:2]
+    step, previous = None, None
+    for turn in range(limit):
+        rest = x[1] - x[2] * values
+        error = np.linalg.norm(rest, axis=0) / np.maximum(np.linalg.norm(x[1], axis=0), 1e-300)
+        # Both must hold: a value can stand still for a moment while its vector is still wrong.
+        if previous is not None and np.all(error[:count] < 1e-3) \
+                and np.all(np.abs(values - previous)[:count] <= 1e-6 * np.abs(values[:count]).max()):
+            break
+        # Nothing there to find, for example buckling of a part that is only pulled: still all error, still moving.
+        if turn >= 40 and error[:count].min() > 0.5 and np.all(np.abs(values - previous)[:count] > 1e-3 * np.abs(values[:count])):
+            break
+        previous = values
+        w = preconditioner(rest)
+        w = w - x[0] @ (x[2].T @ w)
+        groups = [x, (w, a @ w, b @ w), *([step] if step else [])]
+        x, values, step = _ritz(*zip(*groups), size, largest)
+    vectors, values = x[0][:, :count], values[:count]
     left, right = a @ vectors, b @ vectors
     error = np.linalg.norm(left - right * values, axis=0) / np.maximum(np.linalg.norm(left, axis=0), 1e-300)
     return values, vectors, error
 
 
-def _lobpcg(wrap, x, m, largest, limit, count, tolerance):
-    """Restart so that extra guard vectors do not hold back the wanted ones."""
-    values = None
-    for _ in range(max(1, limit // 15)):
-        previous = values
-        values, x = lobpcg(wrap[0], x, B=wrap[1], M=m, maxiter=15, tol=1e-12, largest=largest)
-        best = np.sort(values)[::-1 if largest else 1][:count]
-        if previous is not None:
-            old = np.sort(previous)[::-1 if largest else 1][:count]
-            if np.all(np.abs(best - old) <= tolerance * np.maximum(np.abs(best), np.abs(best).max() * 1e-6)):
-                break
-    return values, x
+def _ritz(s, a_s, b_s, size, largest):
+    """Best vectors in the span of the blocks, their values, and the part that does not come from the first block."""
+    s, a_s, b_s = (np.concatenate(p, 1) for p in (s, a_s, b_s))
+    scale = 1 / np.sqrt(np.maximum(np.einsum("ij,ij->j", s, b_s), 1e-300))
+    gram = scale[:, None] * (s.T @ b_s) * scale
+    g, v = np.linalg.eigh((gram + gram.T) / 2)
+    keep = g > 1e-12 * g[-1]  # directions that repeat each other are left out
+    base = scale[:, None] * v[:, keep] / np.sqrt(g[keep])
+    h = base.T @ (s.T @ a_s) @ base
+    values, y = np.linalg.eigh((h + h.T) / 2)
+    order = np.argsort(values)[::-1 if largest else 1][:size]
+    c = base @ y[:, order]
+    move = c[size:]
+    step = tuple(m[:, size:] @ move for m in (s, a_s, b_s)) if len(move) else None
+    return tuple(m @ c for m in (s, a_s, b_s)), values[order], step

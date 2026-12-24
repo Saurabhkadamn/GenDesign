@@ -83,6 +83,108 @@ def symbol_vectors(primitives, characteristic, x, y, size=4):
             line((0.75 + offset, 0.15), (0.71 + offset, 0.49))
 
 
+# ISO 5455 scales, with the common steps between them (1:4 and 1:2.5).
+SCALES = sorted(m * 10.0**e for e in range(-3, 3) for m in (1, 2, 2.5, 4, 5))
+LABEL = 2.8
+
+
+def scale_text(scale):
+    return f"{scale:g}:1" if scale >= 1 else f"1:{round(1 / scale, 3):g}"
+
+
+def label_width(value):
+    return max(6, len(value) * LABEL * 0.62)
+
+
+class Rows:
+    """Dimension lines beside one view: short ones close to the part, none on top of another."""
+
+    def __init__(self):
+        self.used = {"top": [], "bottom": [], "left": [], "right": []}
+        self.offset, self.side = {}, {}
+
+    def reserve(self, side, offset, low, high, reach):
+        self.used[side].append((offset, low, high, reach))
+
+    def place(self, side, name, low, high, reach):
+        offset = 8.0
+        while True:
+            hits = [(o, w) for o, a, b, w in self.used[side] if low < b + 1.5 and a - 1.5 < high
+                    and o - reach < offset < o + w]
+            if not hits:
+                break
+            offset = max(o + w for o, w in hits)
+        self.offset[name] = offset
+        self.reserve(side, offset, low, high, reach)
+
+    def margin(self, side):
+        return max((o + w for o, _, _, w in self.used[side]), default=4.0) + 1
+
+
+def plan_view(view, dimensions, scale):
+    """Where each dimension line of this view goes, in sheet millimetres from the edge of the part."""
+    rows, bounds = Rows(), view["bounds"]
+    horizontal, vertical = np.array(view["basis"]["horizontal"]), np.array(view["basis"]["vertical"])
+    leaders, linear = 0.0, []
+
+    def order(d):
+        """Long sizes go outside short ones, and the overall size goes outside them all."""
+        if not d.get("automatic"):
+            return 0, 0
+        return (2, 0) if d["kind"] == "extent" else (1, abs(d["value"]))
+
+    for d in sorted(dimensions, key=order):
+        width = label_width(d["text"])
+        kind, across = d["kind"], None
+        if kind == "extent":
+            axis = "XYZ".index(d.get("axis", "X"))
+            flat = abs(horizontal[axis]) > 0.5
+            low, high = (bounds[0], bounds[2]) if flat else (bounds[1], bounds[3])
+            side = "bottom" if flat else "left"
+        elif kind == "distance":
+            axis = "XYZ".index(d.get("axis", "X"))
+            flat = abs(horizontal[axis]) > 0.5
+            line = horizontal if flat else vertical
+            low, high = sorted(float(line[axis] * d[f]["origin"][axis]) for f in ("feature", "secondFeature"))
+            near = d.get("place") == "near"
+            side = ("bottom" if near else "top") if flat else ("left" if near else "right")
+            if near and not flat and "center" in d["secondFeature"]:
+                # On the side where the face is, so the eye does not have to cross the part.
+                at = float(np.dot(d["secondFeature"]["center"], horizontal))
+                side = "right" if at > bounds[0] + 0.6 * (bounds[2] - bounds[0]) else "left"
+        elif d.get("across"):
+            f = d["feature"]
+            direction = np.array(f["direction"])
+            along = horizontal if abs(np.dot(direction, horizontal)) > 0.5 else vertical
+            flat = along is horizontal
+            sign = 1 if along[np.argmax(np.abs(direction))] > 0 else -1
+            pieces = sorted(d["pieces"], key=lambda x: x[0] - x[1])
+            spots = [sign * (a + part * (b - a)) for part in (0.5, 0.25, 0.75) for a, b in pieces]
+            # One diameter line must not run through the label of another; if it would, use the other side.
+            far, other = ("top", "bottom") if flat else ("right", "left")
+            half = width / 2 + 1 if flat else LABEL
+            across, side = next(((x, s) for s in (far, other) for x in spots
+                                 if all(s != t or abs(x - y) * scale > max(half, h) for y, h, t in linear)), (spots[0], far))
+            linear.append((across, half, side))
+            low = high = float(across)
+            d["at"] = float(across)
+        else:
+            leaders = max(leaders, width + 12)
+            continue
+        low, high = low * scale, high * scale
+        if flat:  # the label sits on the line
+            low, high = min(low, (low + high - width) / 2), max(high, (low + high + width) / 2)
+        elif across is not None:
+            low, high = low - LABEL, high + LABEL
+        reach = 5.5 if flat else width + 4
+        rows.side[d["id"]] = side
+        if d.get("automatic"):
+            rows.place(side, d["id"], low, high, reach)
+        else:
+            rows.reserve(side, d.get("offsetMm", 10), low, high, reach)
+    return rows, leaders
+
+
 def layout_sheet(sheet):
     width, height = (420, 297) if sheet["paper"] == "A3" else (297, 210)
     sheet.update(widthMm=width, heightMm=height)
@@ -148,98 +250,150 @@ def layout_sheet(sheet):
         value = dimension["text"]
         if dimension.get("basic"):
             value = value[1:-1]
-            w = max(6, len(value) * 1.65)
+            w = label_width(value)
             left = x - w / 2 if anchor == "middle" else x - w if anchor == "end" else x
             rect(left - 1, y - 3.4, w + 2, 4.5)
-        text(x, y, value, 2.8, anchor)
+        boxes.append(label_box(x, y, value, anchor))
+        text(x, y, value, LABEL, anchor)
+
+    def label_box(x, y, value, anchor):
+        w = label_width(value)
+        left = x - w / 2 if anchor == "middle" else x - w if anchor == "end" else x
+        return left, y - LABEL - 0.4, left + w, y + 0.8
+
+    def clear_spot(view, x, y, radius, value, angles):
+        """The leader direction and length whose label covers the least of what is already drawn."""
+        left, right = columns_at[slots[view["id"]][0]][::2]
+        top, bottom = rows_at[slots[view["id"]][1]][::2]
+        drawn = [np.zeros((0, 2))]
+        for q in primitives:
+            if q["type"] == "line":
+                a, b = np.array([q["x1"], q["y1"]]), np.array([q["x2"], q["y2"]])
+                drawn.append(a + (b - a) * np.linspace(0, 1, 2 + int(np.linalg.norm(b - a)))[:, None])
+            elif q["type"] == "polyline":
+                pts = np.array(q["points"])
+                for a, b in zip(pts, pts[1:]):
+                    drawn.append(a + (b - a) * np.linspace(0, 1, 2 + int(np.linalg.norm(b - a)))[:, None])
+            elif q["type"] == "circle":
+                turn = np.linspace(0, 2 * math.pi, 48)
+                drawn.append(np.stack([q["cx"] + q["radius"] * np.cos(turn), q["cy"] + q["radius"] * np.sin(turn)], 1))
+        drawn = np.concatenate(drawn)
+        best = None
+        for angle in angles:
+            c, d = math.cos(math.radians(angle)), -math.sin(math.radians(angle))
+            for reach in (6, 9, 13, 18, 24, 31, 39, 48):
+                tip = (x + (radius + reach) * c, y + (radius + reach) * d)
+                anchor = "start" if c >= 0 else "end"
+                box = label_box(tip[0] + (1 if c >= 0 else -1), tip[1] - 1, value, anchor)
+                cost = reach * 0.4
+                cost += 200 * sum(box[0] < o[2] + 1 and o[0] - 1 < box[2] and box[1] < o[3] + 0.5 and o[1] - 0.5 < box[3] for o in boxes)
+                cost += 20 * int(np.sum((drawn[:, 0] > box[0] - 0.5) & (drawn[:, 0] < box[2] + 0.5)
+                                       & (drawn[:, 1] > box[1] - 0.5) & (drawn[:, 1] < box[3] + 0.5)))
+                cost += 60 * (box[0] < left or box[2] > right or box[1] < top or box[3] > bottom)
+                cost += 5000 * (box[0] < 11 or box[2] > width - 11 or box[1] < 11 or box[3] > height - 32)
+                if best is None or cost < best[0]:
+                    best = (cost, (c, d), tip, anchor)
+        return best[1:]
 
     rect(10, 10, width - 20, height - 20)
-    reserve = 75 if sheet.get("bom") else 0
-    usable_width = width - 40 - reserve
-    usable_height = height - 85
+    reserve = 80 if sheet.get("bom") else 0
+    usable_width = width - 30 - reserve
+    usable_height = height - (80 if sheet.get("notes") else 46)
     columns = 1 if len(sheet["views"]) == 1 else 2 if len(sheet["views"]) <= 4 else 3
     rows = (
         1
         if len(sheet["views"]) == 1
         else max(2, math.ceil(len(sheet["views"]) / columns))
     )
-    cell_width, cell_height = usable_width / columns, usable_height / rows
-    scales = [
-        min(
-            (cell_width - 42) / max(v["bounds"][2] - v["bounds"][0], 1e-9),
-            (cell_height - 38) / max(v["bounds"][3] - v["bounds"][1], 1e-9),
-        )
-        for v in sheet["views"]
-    ]
-    allowed = [
-        0.001,
-        0.002,
-        0.005,
-        0.01,
-        0.02,
-        0.05,
-        0.1,
-        0.2,
-        0.5,
-        1,
-        2,
-        5,
-        10,
-        20,
-        50,
-        100,
-    ]
-    fit = min(scales, default=1)
-    scale = sheet.get("requestedScale") or max(
-        (s for s in allowed if s <= fit), default=0.001
-    )
-    if scale > fit + 1e-8:
-        sheet["issues"].append(
-            {
-                "id": sheet["id"],
-                "kind": "layout",
-                "message": "Requested scale does not fit the sheet; choose a smaller scale or larger paper.",
-            }
-        )
-        sheet["status"] = "unresolved"
-        sheet["releaseEligible"] = False
-    sheet["scale"] = scale
     standard_slots = (
         {"front": (0, 1), "top": (0, 0), "right": (1, 1), "isometric": (1, 0)}
         if sheet["projection"] == "third_angle"
         else {"front": (1, 0), "top": (1, 1), "right": (0, 0), "isometric": (0, 1)}
     )
-    occupied = set()
-    placements = {}
+    slots = {}
     for index, view in enumerate(sheet["views"]):
-        col, row = (
+        slot = (
             standard_slots.get(view["kind"], (index % columns, index // columns))
             if columns >= 2
             else (0, 0)
         )
-        if (col, row) in occupied:
-            col, row = next(
+        if slot in slots.values():
+            slot = next(
                 (c, r)
                 for r in range(rows)
                 for c in range(columns)
-                if (c, r) not in occupied
+                if (c, r) not in slots.values()
             )
-        occupied.add((col, row))
+        slots[view["id"]] = slot
+    # The 3D picture is only an illustration: it takes the room that is left, at its own scale.
+    pictures = [v for v in sheet["views"] if v["kind"] == "isometric"]
+    measured = [v for v in sheet["views"] if v["kind"] != "isometric"] or pictures
+    pictures = [v for v in pictures if v not in measured]
+
+    def arrange(scale):
+        """Column and row sizes at this scale: (before, part, after) in sheet millimetres."""
+        wide, tall, plans = {}, {}, {}
+        for view in measured:
+            plan, leaders = plan_view(view, [d for d in sheet["dimensions"] if d["viewId"] == view["id"]], scale)
+            plans[view["id"]] = plan
+            box, (col, row) = view["bounds"], slots[view["id"]]
+            for sizes, key, before, part, after in (
+                (wide, col, plan.margin("left"), scale * (box[2] - box[0]), max(plan.margin("right"), leaders)),
+                (tall, row, max(plan.margin("top"), 12 if leaders else 0), scale * (box[3] - box[1]), plan.margin("bottom") + 7),
+            ):
+                old = sizes.get(key, (0, 0, 0))
+                sizes[key] = tuple(max(x, y) for x, y in zip(old, (before, part, after)))
+        for view in pictures:
+            col, row = slots[view["id"]]
+            wide.setdefault(col, (4, 50, 4))
+            tall.setdefault(row, (4, 45, 11))
+        return wide, tall, plans
+
+    def fits(scale):
+        wide, tall, _ = arrange(scale)
+        return sum(map(sum, wide.values())) <= usable_width and sum(map(sum, tall.values())) <= usable_height
+
+    scale = sheet.get("requestedScale")
+    if scale:
+        if not fits(scale):
+            issue(sheet["id"], "Requested scale does not fit the sheet; choose a smaller scale or larger paper.")
+    else:
+        scale = next((x for x in reversed(SCALES) if fits(x)), SCALES[0])
+    sheet["scale"] = scale
+    wide, tall, plans = arrange(scale)
+    spare_x = (usable_width - sum(map(sum, wide.values()))) / max(len(wide), 1)
+    spare_y = (usable_height - sum(map(sum, tall.values()))) / max(len(tall), 1)
+    columns_at, rows_at = {}, {}
+    for sizes, spare, start, found in ((wide, spare_x, 15, columns_at), (tall, spare_y, 13, rows_at)):
+        for key in sorted(sizes):
+            before, part, after = sizes[key]
+            found[key] = (start, start + spare / 2 + before + part / 2, start + spare + before + part + after)
+            start = found[key][2]
+    placements = {}
+    boxes = []  # labels already on the sheet: (left, top, right, bottom)
+    for view in sheet["views"]:
+        left, cx, right = columns_at[slots[view["id"]][0]]
+        top, cy, bottom = rows_at[slots[view["id"]][1]]
+        size, own = view["bounds"], scale
+        if view in pictures:
+            cx, cy = (left + right) / 2, (top + bottom - 7) / 2
+            room = min((right - left - 8) / max(size[2] - size[0], 1e-9), (bottom - top - 15) / max(size[3] - size[1], 1e-9))
+            own = next((x for x in reversed(SCALES) if x <= min(room, scale)), SCALES[0])
         bounds = view["bounds"]
-        cx = 20 + (col + 0.5) * cell_width
-        cy = 17 + (row + 0.5) * cell_height
-        ox = cx - scale * (bounds[0] + bounds[2]) / 2
-        oy = cy + scale * (bounds[1] + bounds[3]) / 2
-        view["sheetTransform"] = {"scale": scale, "x": ox, "y": oy}
+        ox = cx - own * (bounds[0] + bounds[2]) / 2
+        oy = cy + own * (bounds[1] + bounds[3]) / 2
+        view["sheetTransform"] = {"scale": own, "x": ox, "y": oy}
         placements[view["id"]] = (view, ox, oy)
 
-        def mapped(p, ox=ox, oy=oy):
-            return [ox + scale * p[0], oy - scale * p[1]]
+        def mapped(p, ox=ox, oy=oy, own=own):
+            return [ox + own * p[0], oy - own * p[1]]
 
         for start, end in view.get("hatchLines", []):
             line(*mapped(start), *mapped(end))
             primitives[-1]["hatch"] = True
         for curve in view["curves"]:
+            if curve["hidden"] and view["kind"] == "isometric":
+                continue  # hidden lines only clutter a 3D picture
             if curve.get("closed") and curve["kind"] == "circle":
                 center = mapped(curve["center"])
                 primitives.append(
@@ -247,7 +401,7 @@ def layout_sheet(sheet):
                         "type": "circle",
                         "cx": center[0],
                         "cy": center[1],
-                        "radius": curve["radius"] * scale,
+                        "radius": curve["radius"] * own,
                         "dash": curve["hidden"],
                         "outline": not curve["hidden"],
                     }
@@ -270,14 +424,24 @@ def layout_sheet(sheet):
                 + str(view["sectionOffsetMm"])
                 + " mm"
             )
-        text(cx, cy + cell_height / 2 - 3, view_label, 2.5, "middle")
-    for dimension in sheet["dimensions"]:
+        if own != scale:
+            view_label += f" ({scale_text(own)})"
+        below = plans[view["id"]].margin("bottom") if view["id"] in plans else 4
+        text(cx, oy - own * bounds[1] + below + 4, view_label, 2.5, "middle")
+        boxes.append(label_box(cx, oy - own * bounds[1] + below + 4, view_label, "middle"))
+    def last(d):  # notes with leaders look for free room, so the straight dimensions go first
+        return bool(d.get("automatic")) and d["kind"] in ("diameter", "radius") and not d.get("across")
+
+    for dimension in sorted(sheet["dimensions"], key=last):
         active_annotation = dimension["id"]
         view, ox, oy = placements[dimension["viewId"]]
+        scale = view["sheetTransform"]["scale"]
         bounds = view["bounds"]
         horizontal = np.array(view["basis"]["horizontal"])
         vertical = np.array(view["basis"]["vertical"])
-        offset = dimension.get("offsetMm", 10)
+        plan = plans.get(view["id"])
+        offset = plan.offset.get(dimension["id"], dimension.get("offsetMm", 10)) if plan else dimension.get("offsetMm", 10)
+        low_side = bool(plan) and plan.side.get(dimension["id"]) in ("bottom", "left")
         if dimension["kind"] == "extent":
             axis = "XYZ".index(dimension.get("axis", "X"))
             if abs(horizontal[axis]) > 1 - 1e-8:
@@ -345,6 +509,36 @@ def layout_sheet(sheet):
         elif dimension["kind"] in {"diameter", "radius"}:
             feature = dimension["feature"]
             origin = np.array(feature["origin"])
+            if dimension.get("across"):
+                # The diameter of a shaft or hole seen from the side.
+                size = feature["radiusMm"] * scale
+                flat = abs(np.dot(feature["direction"], horizontal)) > 0.5
+                if flat:
+                    x, y = ox + scale * dimension["at"], oy - scale * np.dot(origin, vertical)
+                    p1, p2 = [x, y + size], [x, y - size]
+                    end = [x, oy - scale * bounds[1] + offset] if low_side else [x, oy - scale * bounds[3] - offset]
+                    label(x, end[1] + (LABEL + 1 if low_side else -1), dimension)
+                else:
+                    x, y = ox + scale * np.dot(origin, horizontal), oy - scale * dimension["at"]
+                    p1, p2 = [x - size, y], [x + size, y]
+                    end = [ox + scale * bounds[0] - offset, y] if low_side else [ox + scale * bounds[2] + offset, y]
+                    label(end[0] + (-1 if low_side else 1), y + 1, dimension, "end" if low_side else "start")
+                line(*(p2 if low_side and flat or not low_side and not flat else p1), *end)
+                line(*p1, *p2)
+                arrow(p1, p2)
+                arrow(p2, p1)
+                dimension_geometry.append(
+                    {
+                        "id": dimension["id"],
+                        "kind": "linear",
+                        "p1": p1,
+                        "p2": p2,
+                        "base": [x, y],
+                        "angle": 90 if flat else 0,
+                        "location": end,
+                    }
+                )
+                continue
             if (
                 abs(
                     np.dot(
@@ -364,11 +558,27 @@ def layout_sheet(sheet):
                 oy - scale * np.dot(origin, vertical),
             )
             radius = feature.get("radiusMm", 0) * scale
-            tx, ty = x + radius + offset, y - radius - offset
-            line(x + radius * 0.707, y - radius * 0.707, tx, ty)
-            line(tx, ty, tx + 8, ty)
-            arrow([x + radius * 0.707, y - radius * 0.707], [tx, ty])
-            label(tx + 1, ty - 1, dimension, "start")
+            if dimension.get("automatic"):
+                angles = [45, 135, 315, 225, 20, 160, 65, 115, 340, 200]
+                if feature["sweep"] < 2 * math.pi - 1e-4:  # point at the arc that is there, not at the gap
+                    out = np.array(feature["middle"]) - origin
+                    turn = math.degrees(math.atan2(np.dot(out, vertical), np.dot(out, horizontal)))
+                    side = math.degrees(feature["sweep"]) * 0.35
+                    if dimension["kind"] == "radius":
+                        side = min(28, side)
+                    angles = [turn + side, turn - side, turn + side / 2, turn - side / 2, turn]
+                (c, d), (tx, ty), side = clear_spot(view, x, y, radius, dimension["text"], angles)
+                away = 1 if side == "start" else -1
+                line(x + radius * c, y + radius * d, tx, ty)
+                line(tx, ty, tx + away * label_width(dimension["text"]), ty)
+                arrow([x + radius * c, y + radius * d], [tx, ty])
+                label(tx + away, ty - 1, dimension, side)
+            else:
+                tx, ty = x + radius + offset, y - radius - offset
+                line(x + radius * 0.707, y - radius * 0.707, tx, ty)
+                line(tx, ty, tx + 8, ty)
+                arrow([x + radius * 0.707, y - radius * 0.707], [tx, ty])
+                label(tx + 1, ty - 1, dimension, "start")
             dimension_geometry.append(
                 {
                     "id": dimension["id"],
@@ -396,18 +606,28 @@ def layout_sheet(sheet):
             p2 = np.array(
                 [ox + scale * np.dot(p2, horizontal), oy - scale * np.dot(p2, vertical)]
             )
+            near = low_side  # below or left of the view
             if abs(horizontal[axis]) > 1 - 1e-8:
-                a = [p1[0], oy - scale * bounds[3] - offset]
+                border = oy - scale * bounds[1 if near else 3]
+                a = [p1[0], border + (offset if near else -offset)]
                 b = [p2[0], a[1]]
                 angle = 0
                 label((a[0] + b[0]) / 2, a[1] - 1, dimension)
             else:
-                a = [ox + scale * bounds[2] + offset, p1[1]]
+                border = ox + scale * bounds[0 if near else 2]
+                a = [border + (-offset if near else offset), p1[1]]
                 b = [a[0], p2[1]]
                 angle = 90
-                label(a[0] + 2, (a[1] + b[1]) / 2, dimension, "start")
-            line(*p1, *a)
-            line(*p2, *b)
+                label(a[0] + (-2 if near else 2), (a[1] + b[1]) / 2 + 1, dimension, "end" if near else "start")
+            if dimension.get("automatic"):
+                # From a flat face the thin line starts at the edge of the view, not across the part.
+                for point, face in ((p1, first), (p2, second)):
+                    if face["kind"] == "plane":
+                        point[0 if angle else 1] = border
+            for point, end in ((p1, a), (p2, b)):
+                past = np.array(end, float)
+                past[0 if angle else 1] += (2 if near else -2) * (-1 if angle else 1)
+                line(*point, *past)
             line(*a, *b)
             arrow(a, b)
             arrow(b, a)
@@ -493,6 +713,7 @@ def layout_sheet(sheet):
                 }
             )
     active_annotation = None
+    scale = sheet["scale"]
     # Datum boxes and feature-control frames have leaders to actual trimmed
     # face points. No detached text rail can silently stand in for attachment.
     annotation_counts = {}
@@ -501,8 +722,8 @@ def layout_sheet(sheet):
         view, ox, oy = placements[annotation["viewId"]]
         point = np.array(annotation["feature"]["surfacePoint"])
         return [
-            ox + scale * np.dot(point, view["basis"]["horizontal"]),
-            oy - scale * np.dot(point, view["basis"]["vertical"]),
+            ox + view["sheetTransform"]["scale"] * np.dot(point, view["basis"]["horizontal"]),
+            oy - view["sheetTransform"]["scale"] * np.dot(point, view["basis"]["vertical"]),
         ], view
 
     for datum in sheet["datums"]:
@@ -531,8 +752,8 @@ def layout_sheet(sheet):
         dx, dy = control.get("offset", [12, -12])
         transform = view["sheetTransform"]
         bounds = view["bounds"]
-        bx = transform["x"] + scale * bounds[2] + dx
-        by = transform["y"] - scale * bounds[3] + dy - count * 8
+        bx = transform["x"] + transform["scale"] * bounds[2] + dx
+        by = transform["y"] - transform["scale"] * bounds[3] + dy - count * 8
         line(*point, bx, by + 3)
         arrow(point, [bx, by + 3])
         rect(bx, by, box_width, 6)
@@ -581,12 +802,17 @@ def layout_sheet(sheet):
             text(bx + 7, by, number, 2.5)
             text(width - 20, by, str(row["quantity"]), 2.5, "end")
             by += 5
-        for index, balloon in enumerate(sheet.get("balloons", [])):
+        def height_on_sheet(balloon):
+            view, _, oy = placements[balloon["viewId"]]
+            return oy - view["sheetTransform"]["scale"] * np.dot(balloon["anchor"], view["basis"]["vertical"])
+
+        # From top to bottom as the parts are, so the lines do not cross more than they must.
+        for index, balloon in enumerate(sorted(sheet.get("balloons", []), key=height_on_sheet)):
             view, ox, oy = placements[balloon["viewId"]]
             point = np.array(balloon["anchor"])
             tip = [
-                ox + scale * np.dot(point, view["basis"]["horizontal"]),
-                oy - scale * np.dot(point, view["basis"]["vertical"]),
+                ox + view["sheetTransform"]["scale"] * np.dot(point, view["basis"]["horizontal"]),
+                oy - view["sheetTransform"]["scale"] * np.dot(point, view["basis"]["vertical"]),
             ]
             cx = bx - 9
             cy = 32 + index * 8
@@ -647,7 +873,7 @@ def layout_sheet(sheet):
     text(
         width - 16,
         height - 21,
-        f"{sheet['standard']} · {sheet['projection'].replace('_', ' ')} · mm · scale {scale:g}:1",
+        f"{sheet['standard']} · {sheet['projection'].replace('_', ' ')} · mm · scale {scale_text(scale)}",
         2.7,
         "end",
     )
@@ -660,6 +886,10 @@ def layout_sheet(sheet):
         2.5,
         "end",
     )
+    missing = [f"{n} {word if n == 1 else word + 's'}" for n, word in (
+        (sheet.get("sizesLeftOut"), "size"), (sheet.get("facesLeftOut"), "sloped or curved face")) if n]
+    if missing:
+        text(width / 2, height - 14, "Not sized here: " + " and ".join(missing) + ". Add what the workshop needs.", 2.5, "middle")
     # Bound all vector geometry and text approximations before exports. A
     # crowded sheet must report overflow rather than clip engineering intent.
     for primitive in primitives:
@@ -894,7 +1124,8 @@ def dxf_export(sheet, path):
         }
         if dimension.get('upperTolerance') is not None:
             override.update(dimtol=1,dimtp=dimension['upperTolerance'],dimtm=dimension['lowerTolerance'],dimtfac=.8,dimtolj=1)
-        override['dimpost']={'diameter':'%%c<>','radius':'R<>'}.get(geometry['kind'],'<>')
+        mark={'diameter':'%%c<>','radius':'R<>'}.get(dimension['kind'],'<>')
+        override['dimpost']=(dimension.get('before','')+mark+dimension.get('after','')).replace('Ø','%%c')
         kwargs = {
             # Preserve the measurement placeholder so CAD endpoint edits do
             # not keep an obsolete literal dimension value.

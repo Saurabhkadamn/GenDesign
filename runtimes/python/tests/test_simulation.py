@@ -125,6 +125,24 @@ def test_column_buckling(tmp_path):
     assert r["status"] == "passed"
 
 
+def test_a_pulled_part_does_not_buckle(tmp_path):
+    r = study(tmp_path, beam(100), {"type": "buckling", "quality": "fast", "modes": 2, "fixtures": [{"type": "fixed", "faces": [LEFT]}],
+              "loads": [{"type": "force", "faces": [RIGHT], "vector": [1000, 0, 0]}]})
+    assert r["status"] == "failed" and "make it buckle" in r["message"]
+
+
+def test_vibration_of_a_round_rod_finds_both_of_every_pair(tmp_path):
+    """A round rod bends the same way in two directions, so its bending frequencies come in equal pairs."""
+    r = study(tmp_path, [F("b", "cylinder", diameter=20, height=100)], {"type": "modal", "quality": "fast", "modes": 5,
+              "fixtures": [{"type": "fixed", "faces": [{**LEFT, "normal": "-Z"}]}]})["study"]
+    hz = r["results"]["frequenciesHz"]
+    twist = math.sqrt(E / (2 * (1 + NU)) / (RHO * 1e-12)) / 400
+    found = min(hz, key=lambda x: abs(x - twist))
+    assert found == pytest.approx(twist, rel=0.002)
+    bends = [x for x in hz if x != found]
+    assert bends[0::2] == pytest.approx(bends[1::2], rel=1e-3)
+
+
 def test_heat_through_a_rod_with_cooling(tmp_path):
     film, k, length = 200, 50, 100
     r = study(tmp_path, [F("b", "cylinder", diameter=20, height=length)], {"type": "thermal", "quality": "fast",
