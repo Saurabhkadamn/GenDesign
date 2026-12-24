@@ -123,6 +123,20 @@ async def test_a_wrong_edit_goes_back_to_the_model(monkeypatch):
     assert s.finished["p_reply"] == "How long?" and s.finished["p_revision"] is None
 
 
+async def test_a_cut_off_answer_is_continued_and_not_taken_as_the_end(monkeypatch):
+    s = Studio(monkeypatch, [[("finish", {"message": "Done"})]], [])
+    whole, first = s.turn, []
+
+    async def turn(*args, **kwargs):
+        if not first:
+            first.append(1)
+            return {"calls": [], "cut": True, "message": {"role": "assistant", "content": "I will make a"}}
+        return await whole(*args, **kwargs)
+    monkeypatch.setattr(models, "turn", turn)
+    await service.drive("j")
+    assert s.finished["p_reply"] == "Done" and any("cut off" in (m["content"] or "") for m in s.messages)
+
+
 async def test_chat_stops_after_too_many_steps(monkeypatch):
     s = Studio(monkeypatch, [[("inspect_geometry", {"body": "x"})]] * 100, [])
     await service.drive("j")

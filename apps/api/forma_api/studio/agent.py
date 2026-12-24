@@ -238,9 +238,10 @@ async def step(job):
     state["messages"].append(message)
     if not calls:
         text = (message.get("content") or "").strip()
-        if text:
+        if text and not result.get("cut"):
             return finish(state, text)
-        state["messages"].append({"role": "user", "content": "Continue with a tool call, or answer with finish."})
+        state["messages"].append({"role": "user", "content": "Your last answer was cut off. Think less, and continue with a tool call."
+                                  if result.get("cut") else "Continue with a tool call, or answer with finish."})
         return {"state": state, "progress": "Thinking"}
     state["pending"] = calls
     return {"state": state, "progress": WORDS.get(calls[0]["name"], "Working")}

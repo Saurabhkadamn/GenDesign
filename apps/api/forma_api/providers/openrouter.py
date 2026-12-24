@@ -192,6 +192,15 @@ def completion_settings(model: dict | None, requested: int | None = None,
     return parameter, limit
 
 
+def thinking_level(model: dict | None) -> str | None:
+    """A lower thinking level for a model that thinks long by default. Such a model can use its whole
+    answer for thinking and be cut off before the first edit. None keeps the default of the model."""
+    info = (model or {}).get("reasoning") or {}
+    if info.get("default_effort") not in ("high", "xhigh", "max"):
+        return None
+    return next((level for level in ("medium", "low") if level in (info.get("supported_efforts") or [])), None)
+
+
 def tool_choice_setting(model_id: str, tools: list[dict]) -> str:
     """Use the strictest tool mode accepted by the selected model endpoint."""
     if not tools:
@@ -231,7 +240,7 @@ def _trace_inputs(inputs: dict) -> dict:
 async def _openrouter_chat(*, api_key: str, model_id: str, messages: list[dict], tools: list[dict],
                            token_parameter: str, output_tokens: int, provider: dict,
                            web_search: bool, max_searches: int, parallel_tool_calls: bool = False,
-                           session: str | None = None):
+                           session: str | None = None, thinking: str | None = None):
     request_tools = list(tools)
     if web_search and max_searches > 0:
         request_tools.append({"type": "openrouter:web_search", "parameters": {
@@ -247,6 +256,8 @@ async def _openrouter_chat(*, api_key: str, model_id: str, messages: list[dict],
         token_parameter: output_tokens}
     if parallel_tool_calls:
         payload["parallel_tool_calls"] = False
+    if thinking:
+        payload["reasoning"] = {"effort": thinking}
     response = await db.client().post("https://openrouter.ai/api/v1/chat/completions",
         # The session keeps one chat at one provider, where its cache is.
         headers={"Authorization": f"Bearer {api_key}", **({"x-session-id": session} if session else {})},
@@ -293,7 +304,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                 messages=messages, tools=tools, token_parameter=token_parameter,
                 output_tokens=output_tokens, provider=policy,
                 web_search=web_search, max_searches=max_searches,
-                parallel_tool_calls=supports_parallel_parameter, session=session,
+                parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking_level(model),
                 langsmith_extra={"metadata": trace_metadata})
             if raw["status"] == 402:
                 # OpenRouter rejects a request when the reserved completion
@@ -311,7 +322,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                         messages=messages, tools=tools, token_parameter=token_parameter,
                         output_tokens=output_tokens, provider=policy,
                         web_search=web_search, max_searches=max_searches,
-                        parallel_tool_calls=supports_parallel_parameter, session=session,
+                        parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking_level(model),
                         langsmith_extra={"metadata": trace_metadata})
     except (httpx.TimeoutException, TimeoutError):
         raise ModelFailure("timeout", "The model exceeded its response timeout. Its outcome is uncertain; Continue only when ready to retry.") from None
@@ -348,6 +359,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
         usage = body.get("usage", {})
         from .provenance import response_provenance
         return {"provenance": response_provenance(config, body, output_tokens), "message": safe_message, "calls": calls, **caching.counts(usage), "cost": usage.get("cost"),
+                "cut": body["choices"][0].get("finish_reason") == "length",
                 "webSearchRequests": (usage.get("server_tool_use") or {}).get("web_search_requests", 0)}
     except (KeyError, IndexError, ValueError, TypeError, AttributeError):
         return _tool_protocol_retry_result(body)

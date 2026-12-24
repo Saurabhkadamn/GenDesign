@@ -10,7 +10,7 @@ export type Mode = 'signin' | 'signup' | 'code' | 'forgot' | 'reset' | 'change';
 const TEXT: Record<Mode, { title: string; lead: string; button: string }> = {
   signin: { title: 'Sign in', lead: `${TAGLINE}.`, button: 'Sign in' },
   signup: { title: 'Create your account', lead: 'Start with the free trial. No card is needed.', button: 'Create account' },
-  code: { title: 'Enter the code', lead: 'We sent a code to your email address. Look in the spam folder too.', button: 'Confirm' },
+  code: { title: 'Enter the code', lead: 'We sent a code to your email address. Look in the spam folder too. If the email has a link and no code, open the link and then sign in.', button: 'Confirm' },
   forgot: { title: 'Forgot your password?', lead: 'Enter your email address. If it has an account, we send a code to it.', button: 'Send the code' },
   reset: { title: 'Choose a new password', lead: 'Enter the code from the email and a new password.', button: 'Save password' },
   change: { title: 'Choose a new password', lead: 'Set a new password before opening your workspace.', button: 'Save password' },

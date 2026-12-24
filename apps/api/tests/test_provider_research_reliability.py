@@ -452,3 +452,25 @@ def test_input_context_rejection_does_not_lower_output_budget():
     assert openai_compatible._is_context_overflow(raw)
     assert not openai_compatible._is_token_limit_rejection(raw)
     assert openai_compatible._failure(400, raw["body"]).category == "context_overflow"
+
+
+@pytest.mark.parametrize("info, level", [
+    ({"default_effort": "high", "supported_efforts": ["max", "high", "low", "none"]}, "low"),
+    ({"default_effort": "high", "supported_efforts": ["high", "medium", "low"]}, "medium"),
+    ({"default_effort": "medium", "supported_efforts": ["high", "medium", "low"]}, None),
+    ({"default_effort": "high", "supported_efforts": ["high"]}, None),
+    (None, None),
+])
+async def test_a_model_that_thinks_long_by_default_is_asked_to_think_less(monkeypatch, info, level):
+    sent = {}
+
+    async def catalog():
+        return [{"id": "m", "supported_parameters": ["max_tokens", "reasoning"], "reasoning": info}]
+
+    async def chat(**request):
+        sent.update(request)
+        return {"status": 200, "body": json.dumps({"choices": [{"finish_reason": "length", "message": {"content": ""}}]})}
+    monkeypatch.setattr(openrouter, "catalog", catalog)
+    monkeypatch.setattr(openrouter, "_openrouter_chat", chat)
+    result = await openrouter._turn_openrouter({"model_id": "m", "api_key": "test"}, [{"role": "user", "content": "Hi"}], [], max_tokens=100)
+    assert sent["thinking"] == level and result["cut"] and not result["calls"]
