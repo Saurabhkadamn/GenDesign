@@ -32,6 +32,23 @@ def find(rows, key, value, what):
     raise EditError(f"There is no {what} '{value}'.")
 
 
+SHAPE = '{"kind":"slot","x":0,"y":0,"length":30,"width":9}'
+
+
+def check_shapes(name, shapes):
+    """A wrong form gets an answer that shows the right one, so nobody has to guess."""
+    known = CATALOG["profiles"]
+    if not isinstance(shapes, list) or not all(isinstance(s, dict) for s in shapes):
+        raise EditError(f"'{name}': profiles is a list of shapes, each like {SHAPE}.")
+    for shape in shapes:
+        kind = shape.get("kind")
+        if not isinstance(kind, str) or kind not in known:
+            raise EditError(f"'{name}': every shape needs a kind, for example {SHAPE}. The kinds are: {', '.join(known)}.")
+        unknown = set(shape) - set(known[kind]) - {"kind", "id"}
+        if unknown:
+            raise EditError(f"'{name}': a {kind} has no value '{sorted(unknown)[0]}'. It has: {', '.join(known[kind])}.")
+
+
 def check(model):
     """Catch structural mistakes before any CAD time is spent."""
     if set(model) - {"schemaVersion", "units", *LISTS}:
@@ -72,6 +89,8 @@ def check(model):
                 continue
             if field["type"] == "choice" and value not in field["choices"]:
                 raise EditError(f"'{name}': {key} must be one of {', '.join(field['choices'])}.")
+            if field["type"] == "profiles":
+                check_shapes(name, value)
             if field["type"] in ("feature", "features"):
                 for item in value if isinstance(value, list) else [value]:
                     if item not in earlier:
@@ -152,7 +171,9 @@ def apply(model, operations):
             _one(result, item)
         except EditError as exc:
             raise EditError(f"Edit {number}: {exc}") from None
-        except (KeyError, TypeError, AttributeError):
+        except KeyError as exc:
+            raise EditError(f"Edit {number} has no {exc}.") from None
+        except (TypeError, AttributeError):
             raise EditError(f"Edit {number} is incomplete or in the wrong form.") from None
     return check(result)
 
@@ -212,6 +233,7 @@ def catalog_text():
                           + (f" = {json.dumps(default)}" if default not in (None, "") else "")
                           + (f" ({field['help']})" if field.get("help") else ""))
         lines.append(f"{key} - {spec['help']}\n  " + "; ".join(inputs))
-    lines.append("Sketch shapes: " + json.dumps(CATALOG["profiles"]))
+    lines.append(f"Sketch shapes for profiles, each written like {SHAPE}. The kinds with their values, null = required: "
+                 + json.dumps(CATALOG["profiles"]))
     lines.append("Materials: " + ", ".join(CATALOG["materials"]))
     return "\n".join(lines)

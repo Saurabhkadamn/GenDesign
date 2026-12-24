@@ -27,7 +27,7 @@ def test_edits_do_not_change_the_old_design_and_explain_mistakes():
     back = rules.apply(after, [{"op": "update_feature", "id": "box", "inputs": {"position": None}}])
     assert "position" not in back["features"][0]["inputs"]
     for operations, words in [([add(BOX)], "used twice"), ([{"op": "remove_feature", "id": "x"}], "no feature 'x'"),
-                              ([{"op": "fly"}], "not an edit"), ([{"op": "add_feature"}], "incomplete"), ("text", "between 1 and 200"),
+                              ([{"op": "fly"}], "not an edit"), ([{"op": "add_feature"}], "has no 'feature'"), (["text"], "incomplete"), ("text", "between 1 and 200"),
                               ([add({"id": "f", "type": "fillet", "inputs": {"edges": [{"feature": "box"}]}})], "needs a value for radius"),
                               ([add({"id": "e", "type": "extrude", "inputs": {"sketch": "box"}})], "must point to a sketch")]:
         with pytest.raises(rules.EditError, match=words):
@@ -41,6 +41,19 @@ def test_a_used_feature_cannot_be_removed_and_order_is_kept():
         rules.apply(base, [{"op": "remove_feature", "id": "s"}])
     with pytest.raises(rules.EditError, match="does not exist before it"):
         rules.apply(base, [{"op": "move_feature", "id": "e", "after": ""}])
+
+
+def test_a_wrong_sketch_shape_is_answered_with_the_right_form():
+    def sketch(*shapes):
+        return rules.apply(rules.empty(), [add({"id": "s", "type": "sketch", "name": "s", "inputs": {"profiles": list(shapes)}})])
+    good = {"kind": "slot", "x": 0, "y": 0, "length": 30, "width": 9}
+    assert sketch(good)["features"][0]["inputs"]["profiles"] == [good]
+    for wrong in ({"type": "slot", "length": 30, "width": 9}, {"slot": {"length": 30}}, {"kind": ["slot"]}):
+        with pytest.raises(rules.EditError, match='needs a kind, for example {"kind":"slot"'):
+            sketch(wrong)
+    with pytest.raises(rules.EditError, match="a slot has no value 'height'. It has: x, y, length"):
+        sketch({**good, "height": 3})
+    assert '{"kind":"slot"' in agent.SYSTEM
 
 
 PRICE = {"input": 1, "cached": 0.1, "output": 10}
