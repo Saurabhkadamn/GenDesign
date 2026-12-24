@@ -481,3 +481,29 @@ def test_after_a_cut_off_answer_the_model_thinks_as_little_as_it_can():
         return openrouter.thinking_level({"reasoning": {"default_effort": "medium", "supported_efforts": list(levels)}}, least=True)
     assert least("max", "high", "low", "none") == "none" and least("high", "medium", "low", "minimal") == "minimal"
     assert least("high") is None and openrouter.thinking_level(None, least=True) is None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_model_test_says_what_the_service_said(monkeypatch):
+    key = "secret-key-value-1234"
+    body = json.dumps({"error": {"message": f"This model needs its own terms accepted ({key})", "code": 403, "metadata": {"raw": "Forbidden"}}})
+    refused = openrouter.failure(403, body, secret=key)
+    assert "terms" not in str(refused)  # a customer in the chat does not see the account details of the owner
+
+    async def configuration(*args, **kwargs):
+        return {"version": 3, "model_id": "candidate", "context_length": 32000}
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def turn(*args, **kwargs):
+        raise refused
+
+    monkeypatch.setattr(openrouter, "configuration", configuration)
+    monkeypatch.setattr(openrouter.db, "one", nothing)
+    monkeypatch.setattr(openrouter, "turn", turn)
+    with pytest.raises(openrouter.ModelFailure) as caught:
+        await openrouter.test_connection("cad")
+    assert "needs its own terms accepted" in str(caught.value) and "Forbidden" in str(caught.value)
+    assert key not in str(caught.value)
+    assert openrouter.reason_given("not json") == openrouter.reason_given('{"error": "x"}') == ""

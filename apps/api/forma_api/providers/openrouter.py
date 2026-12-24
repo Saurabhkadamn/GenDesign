@@ -225,7 +225,7 @@ def failure(status: int, body: str, *, secret: str = "") -> ModelFailure:
     if status >= 500 and any(word in body.lower() for word in ("overload", "capacity", "unavailable")):
         return ModelFailure("overloaded", "The selected model's provider is temporarily overloaded. Wait, then Continue, or select another connection in Settings.", diagnostic)
     if status in (401, 403):
-        return ModelFailure("access", "The provider rejected access. Check the saved key and access to this model.")
+        return ModelFailure("access", "The provider rejected access. Check the saved key and access to this model.", diagnostic, status_code=status)
     if status == 429:
         daily = any(x in body.lower() for x in ("daily", "per-day", "per day"))
         return ModelFailure("quota" if daily else "rate_limit", "The free-model daily quota is exhausted. Wait for reset before continuing." if daily else "The model is rate-limited. Wait before continuing.")
@@ -398,6 +398,17 @@ def retry_config(config: dict) -> dict:
     return config
 
 
+def reason_given(diagnostic: str) -> str:
+    """The service's own words for a refusal, for the person who sets up the model."""
+    try:
+        error = json.loads(diagnostic)["error"]
+        extra = error.get("metadata") or {}
+        words = [error.get("message"), extra.get("raw"), *(extra.get("reasons") or [])]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    return " ".join(dict.fromkeys(" ".join(w.split()) for w in words if isinstance(w, str)))[:400]
+
+
 async def test_connection(role: str):
     candidate = await db.one('model_config_candidates', {'role': f'eq.{role}'}, required=False)
     # Retesting a working connection is read-only. Failed qualification of a
@@ -429,6 +440,8 @@ async def test_connection(role: str):
             await db.update("model_config_candidates", {"active": False, "tested_at": None}, role=role, version=config["version"])
         if isinstance(exc, ValueError):
             raise ModelFailure('configuration', 'The context capacity and token reservations cannot fit the connection check. Review the saved model settings.') from None
+        if said := reason_given(exc.diagnostic):
+            raise ModelFailure(exc.category, f'{exc} The service said: {said}', exc.diagnostic, exc.status_code) from None
         raise
     if not candidate:
         return {'ok': True, 'activeConnectionUnchanged': True}

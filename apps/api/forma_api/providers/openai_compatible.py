@@ -119,7 +119,7 @@ def _failure(status: int, body: str, *, secret: str = "") -> ModelFailure:
             diagnostic, status_code=status,
         )
     if status in (401, 403):
-        return ModelFailure("access", "The provider rejected access. Check the saved key and model access.", status_code=status)
+        return ModelFailure("access", "The provider rejected access. Check the saved key and model access.", diagnostic, status_code=status)
     if status == 402:
         return ModelFailure(
             "provider",

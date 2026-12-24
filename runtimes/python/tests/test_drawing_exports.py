@@ -444,3 +444,34 @@ def test_the_leader_of_two_merged_bores_ends_on_metal_and_a_slot_is_located(tmp_
     x, y = (tip["x1"] - to["x"]) / to["scale"], (to["y"] - tip["y1"]) / to["scale"]
     assert min((x + s) ** 2 + y**2 for s in (-21, 21)) == pytest.approx(24**2, rel=1e-3)
     assert max((x + s) ** 2 + y**2 for s in (-21, 21)) >= 24**2 - 1e-3  # not inside the other bore
+
+
+def drone_frame():
+    """A flat plate with four arms, 20 holes and two slots."""
+    m, h, sides = 77.7817, 8, [(1, 1, 45), (-1, 1, 135), (-1, -1, 225), (1, -1, 315)]
+    flat = (True, True, False)
+    body = cq.Workplane("XY").box(64, 64, 3, centered=flat)
+    for x, y, turn in sides:
+        body = body.union(cq.Workplane("XY").box(100, 12, 3, centered=flat).rotate((0, 0, 0), (0, 0, 1), turn)
+                          .translate((42.4264 * x, 42.4264 * y, 0)))
+        body = body.union(cq.Workplane("XY").box(24, 24, 6, centered=flat).edges("|Z").fillet(3).translate((m * x, m * y, 0)))
+    holes = [(x * m + dx, y * m + dy) for x, y, _ in sides for dx in (-h, h) for dy in (-h, h)]
+    holes += [(x * 15.25, y * 15.25) for x, y, _ in sides]
+    below = cq.Workplane("XY").workplane(offset=-1)
+    return body.cut(below.pushPoints(holes).circle(1.6).extrude(11)).cut(
+        below.pushPoints([(0, 22), (0, -22)]).slot2D(45, 4.5).extrude(5)).val()
+
+
+@pytest.mark.parametrize(("asked", "expected"), [(None, 0.25), (0.5, 0.5), (1, 1)])
+def test_a_part_with_many_holes_keeps_a_readable_scale(asked, expected):
+    """Its sizes once filled an A4 sheet on their own and pushed the part to 1:200."""
+    sheet = drawings.generate_sheet(drone_frame(), {"id": "plate"}, sheet_spec(
+        paper="A4", scale=asked, views=[{"id": k, "kind": k} for k in ("top", "front")]), {"revision": "test"})
+    before = {d["id"]: d["kind"] for d in sheet["dimensions"]}
+    exporter.layout_sheet(sheet)
+    after = {d["id"] for d in sheet["dimensions"]}
+    fits = not sheet["issues"]
+    assert sheet["scale"] == expected and fits == (asked != 1)
+    # Only hole positions may go, and the sheet counts them. If nothing helps, every size stays.
+    gone = [kind for name, kind in before.items() if name not in after]
+    assert sheet["sizesLeftOut"] == len(gone) and set(gone) <= {"distance"} and bool(gone) == fits

@@ -47,7 +47,8 @@ FEATURES = {
         "ruled": f("bool", "Straight sides", default=False), "operation": OPERATION, "body": BODY}),
     "box": ("Block", "Solid", "Rectangular block.", {
         "length": f("length", "Length X", True), "width": f("length", "Width Y", True),
-        "height": f("length", "Height Z", True), "position": f("point3", "Position", default=[0, 0, 0]),
+        "height": f("length", "Height Z", True), "position": f("point3", "Base centre", default=[0, 0, 0],
+                      help="The block stands on this point: Z is its bottom, not its middle. Not centred: its lowest corner."),
         "centered": f("bool", "Centre on X and Y", default=True), "operation": OPERATION, "body": BODY}),
     "cylinder": ("Cylinder", "Solid", "Round bar, boss, bore or tube.", {
         "diameter": f("length", "Diameter", True), "height": f("length", "Height", True),

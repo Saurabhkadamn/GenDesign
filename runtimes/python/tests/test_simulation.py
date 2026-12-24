@@ -188,3 +188,19 @@ RIGHT_END = {"normal": "+X", "extreme": "+X"}
 def test_missing_material_is_explained(tmp_path):
     r = study(tmp_path, beam(), {"type": "static", "fixtures": [], "loads": []}, bodies=())
     assert r["status"] == "failed" and "material" in r["message"]
+
+
+@pytest.mark.parametrize("hold", ["face", "hole"])
+def test_a_support_under_the_load_is_not_a_strength_check(tmp_path, hold):
+    """The underside of a plate and its arm is one face. Holding it holds the arm too."""
+    features = [F("b", "box", length=30, width=30, height=3), F("arm", "box", length=60, width=10, height=3, position=[40, 0, 0]),
+                F("bore", "cylinder", diameter=6, height=5, position=[0, 0, -1], operation="cut"),
+                F("pad", "cylinder", diameter=10, height=2, position=[65, 0, 3])]
+    held = {"feature": "b", "normal": "-Z"} if hold == "face" else {"feature": "bore", "kind": "cylinder"}
+    r = study(tmp_path, features, {"type": "static", "quality": "fast", "fixtures": [{"type": "fixed", "faces": [held]}],
+              "loads": [{"type": "force", "faces": [{"feature": "pad", "normal": "+Z"}], "vector": [0, 0, 12]}],
+              "limits": {"safetyFactor": 2}})["study"]
+    told = any("right behind the load" in w for w in r["warnings"])
+    assert told == (hold == "face"), r["warnings"]
+    if told:
+        assert r["status"] == "not_checked" and not r["reliable"]["stress"]

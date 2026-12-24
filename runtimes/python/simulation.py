@@ -504,6 +504,28 @@ def run_study(engine, spec, output):
                        "cellMm": h, "volumeError": study.grid_error, "coarseCells": len(rough.grid.active)}}, files
 
 
+def held_under_load(study, views):
+    """True when a fixed face lies right behind every load, so the part has nothing to bend.
+
+    A flat face runs on under everything joined to it: holding "the plate" can hold the arms on it too.
+    """
+    from scipy.spatial import cKDTree
+
+    def points(items):
+        found = []
+        for item in items:
+            part, faces = study.where(item)
+            view = views[part]
+            found.append(view["xyz"][np.unique(view["tri"][np.isin(view["face"], faces)])])
+        return found
+    held = points(i for i in study.spec.get("fixtures", []) if i["type"] == "fixed")
+    pushed = points(i for i in study.spec.get("loads", []) if i["type"] in ("force", "pressure") and i.get("faces"))
+    if not held or not pushed:
+        return False
+    near = cKDTree(np.concatenate(held))
+    return all(np.mean(near.query(p)[0] < 3 * study.wall) > 0.8 for p in pushed)
+
+
 def _static(study, rough, limits, _count, output):
     solution = solve_static(study)
     views, numbers = static_numbers(study, solution)
@@ -517,6 +539,11 @@ def _static(study, rough, limits, _count, output):
     even = balance(solution)
     if even["error"] > 1e-3:
         warnings.append("Loads and support forces do not balance, so do not use this result.")
+        trusted_stress = trusted_move = False
+    if held_under_load(study, views):
+        warnings.append("The held face lies right behind the load, so the part cannot bend and this says little about its strength. "
+                        "A support holds the whole face, and a flat face runs on under everything joined to it. "
+                        "Hold the screw holes or a smaller face instead.")
         trusted_stress = trusted_move = False
     if numbers["safetyFactor"] and numbers["safetyFactor"] < 1:
         warnings.append("The stress is above the material strength. The part would bend permanently or break, "

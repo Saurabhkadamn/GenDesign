@@ -353,12 +353,37 @@ def layout_sheet(sheet):
         wide, tall, _ = arrange(scale)
         return sum(map(sum, wide.values())) <= usable_width and sum(map(sum, tall.values())) <= usable_height
 
+    # Every size takes the same room on paper at any scale, so a part with many holes can leave no room
+    # for the part itself. Then the least needed automatic sizes go, and the sheet says how many.
+    spare = [d["id"] for d in sheet["dimensions"] if d.get("automatic") and d["kind"] == "distance"]
+
+    def largest():
+        return next((x for x in reversed(SCALES) if fits(x)), SCALES[0])
+
+    def without_spare(measure):
+        every = sheet["dimensions"]
+        sheet["dimensions"] = [d for d in every if d["id"] not in spare]
+        found = measure()
+        sheet["dimensions"] = every
+        return found
+
+    def drop_some():
+        gone = {spare.pop() for _ in range(max(1, len(spare) // 8))}
+        sheet["dimensions"] = [d for d in sheet["dimensions"] if d["id"] not in gone]
+        sheet["sizesLeftOut"] = sheet.get("sizesLeftOut", 0) + len(gone)
+
     scale = sheet.get("requestedScale")
     if scale:
+        if not fits(scale) and without_spare(lambda: fits(scale)):
+            while not fits(scale):
+                drop_some()
         if not fits(scale):
             issue(sheet["id"], "Requested scale does not fit the sheet; choose a smaller scale or larger paper.")
     else:
-        scale = next((x for x in reversed(SCALES) if fits(x)), SCALES[0])
+        scale, clear = largest(), without_spare(largest)
+        while spare and scale < clear / 2.5:
+            drop_some()
+            scale = largest()
     sheet["scale"] = scale
     wide, tall, plans = arrange(scale)
     spare_x = (usable_width - sum(map(sum, wide.values()))) / max(len(wide), 1)

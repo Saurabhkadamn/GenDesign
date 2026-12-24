@@ -281,13 +281,14 @@
     },
     "position": {
      "type": "point3",
-     "label": "Position",
+     "label": "Base centre",
      "required": false,
      "default": [
       0,
       0,
       0
-     ]
+     ],
+     "help": "The block stands on this point: Z is its bottom, not its middle. Not centred: its lowest corner."
     },
     "centered": {
      "type": "bool",
