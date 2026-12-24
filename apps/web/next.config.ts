@@ -2,6 +2,8 @@ import type { NextConfig } from 'next';
 
 const config: NextConfig = {
   transpilePackages: ['@forma/core'],
+  // The pictures are already small, and Vercel Services has no picture resizing (/_next/image answers 404 there).
+  images: { unoptimized: true },
   async rewrites() {
     return process.env.FORMA_API_ORIGIN
       ? [{ source: '/api/:path*', destination: `${process.env.FORMA_API_ORIGIN}/api/:path*` }]
