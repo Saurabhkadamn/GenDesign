@@ -192,10 +192,13 @@ def completion_settings(model: dict | None, requested: int | None = None,
     return parameter, limit
 
 
-def thinking_level(model: dict | None) -> str | None:
+def thinking_level(model: dict | None, least: bool = False) -> str | None:
     """A lower thinking level for a model that thinks long by default. Such a model can use its whole
-    answer for thinking and be cut off before the first edit. None keeps the default of the model."""
+    answer for thinking and be cut off before the first edit. After that has happened, `least` makes it
+    act on the thoughts it already has. None keeps the default of the model."""
     info = (model or {}).get("reasoning") or {}
+    if least:
+        return next((level for level in ("none", "minimal", "low") if level in (info.get("supported_efforts") or [])), None)
     if info.get("default_effort") not in ("high", "xhigh", "max"):
         return None
     return next((level for level in ("medium", "low") if level in (info.get("supported_efforts") or [])), None)
@@ -290,6 +293,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
               "data_collection": config.get("data_collection", "deny")}
     if cfg.free_only:
         policy["max_price"] = {k: 0 for k in ("prompt", "completion", "request", "image", "audio")}
+    thinking = thinking_level(model, config.get("think_least", False))
     try:
         # Large CAD tool calls may legitimately take longer than a short chat
         # response. Keep the deadline below the hosted workflow-step ceiling.
@@ -304,7 +308,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                 messages=messages, tools=tools, token_parameter=token_parameter,
                 output_tokens=output_tokens, provider=policy,
                 web_search=web_search, max_searches=max_searches,
-                parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking_level(model),
+                parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking,
                 langsmith_extra={"metadata": trace_metadata})
             if raw["status"] == 402:
                 # OpenRouter rejects a request when the reserved completion
@@ -322,7 +326,7 @@ async def _turn_openrouter(config: dict, messages: list[dict], tools: list[dict]
                         messages=messages, tools=tools, token_parameter=token_parameter,
                         output_tokens=output_tokens, provider=policy,
                         web_search=web_search, max_searches=max_searches,
-                        parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking_level(model),
+                        parallel_tool_calls=supports_parallel_parameter, session=session, thinking=thinking,
                         langsmith_extra={"metadata": trace_metadata})
     except (httpx.TimeoutException, TimeoutError):
         raise ModelFailure("timeout", "The model exceeded its response timeout. Its outcome is uncertain; Continue only when ready to retry.") from None

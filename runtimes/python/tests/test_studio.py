@@ -106,6 +106,17 @@ def test_patterns_and_mirror():
     assert size(build(PLATE, pin, f("m", "mirror", features=["pin"], plane="YZ"))) == pytest.approx(60000 + 2 * one, rel=1e-6)
 
 
+def test_a_repeated_cut_says_when_copies_miss_the_body():
+    slot = f("slot", "box", length=10, width=6, height=30, position=[-40, 30, -5], operation="cut")
+
+    def words(**pattern):
+        row = next(r for r in build(PLATE, slot, f("row", "linear_pattern", features=["slot"], **pattern)).report if r["id"] == "row")
+        assert row["status"] == "ok"
+        return " ".join(row.get("warnings", []))
+    assert "3 of the 5 copies do not touch the body" in words(spacing=20, count=3, spacing2=60, direction2=[0, 1, 0], count2=2)
+    assert words(spacing=20, count=3, spacing2=-60, direction2=[0, 1, 0], count2=2) == ""
+
+
 def test_body_operations():
     other = f("rod", "cylinder", diameter=20, height=10, operation="new")
     cut = build(PLATE, other, f("c", "combine", body="plate", tools=["rod"], operation="cut"))

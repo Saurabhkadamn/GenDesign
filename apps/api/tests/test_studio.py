@@ -140,14 +140,14 @@ async def test_a_cut_off_answer_is_continued_and_not_taken_as_the_end(monkeypatc
     s = Studio(monkeypatch, [[("finish", {"message": "Done"})]], [])
     whole, first = s.turn, []
 
-    async def turn(*args, **kwargs):
-        if not first:
-            first.append(1)
+    async def turn(config, *args, **kwargs):
+        first.append(config["think_least"])
+        if len(first) == 1:
             return {"calls": [], "cut": True, "message": {"role": "assistant", "content": "I will make a"}}
-        return await whole(*args, **kwargs)
+        return await whole(config, *args, **kwargs)
     monkeypatch.setattr(models, "turn", turn)
     await service.drive("j")
-    assert s.finished["p_reply"] == "Done" and any("cut off" in (m["content"] or "") for m in s.messages)
+    assert first == [False, True] and s.finished["p_reply"] == "Done" and any("cut off" in (m["content"] or "") for m in s.messages)
 
 
 async def test_chat_stops_after_too_many_steps(monkeypatch):

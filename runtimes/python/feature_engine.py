@@ -913,6 +913,17 @@ class Engine:
         return {"holes": len(groups), "diameterMm": d}
 
     # ---- patterns ---------------------------------------------------------
+    def missed(self, copies, body):
+        """How many copies are away from the body. The exact distance is measured only for short patterns."""
+        shape = self.bodies[body].shape
+        box, count = shape.BoundingBox(), 0
+        for copy in copies:
+            b = copy.BoundingBox()
+            apart = (b.xmin >= box.xmax or b.xmax <= box.xmin or b.ymin >= box.ymax or b.ymax <= box.ymin
+                     or b.zmin >= box.zmax or b.zmax <= box.zmin)
+            count += apart or (len(copies) <= 40 and shape.distance(copy) > 1e-6)
+        return count
+
     def repeat(self, feature, names, moves):
         if not moves:
             raise FeatureError("The pattern makes no copies. Use a count of 2 or more.")
@@ -931,10 +942,14 @@ class Engine:
                     total += len(copies)
                     continue
                 before = volume(self.bodies[body].shape)
+                away = self.missed(copies, body) if operation == "cut" else 0
                 self.apply(feature, copies[0] if len(copies) == 1 else cq.Compound.makeCompound(copies), operation, body)
                 each = volume(tool)
                 change = abs(volume(self.bodies[body].shape) - before)
-                if operation == "cut" and change < 0.02 * min(each, before) and change < each * len(copies) * 1e-4:
+                if away:
+                    self.warn(f"{away} of the {len(copies)} copies {'does' if away == 1 else 'do'} not touch the body and cut nothing. "
+                              "Check the spacing and its direction (a negative spacing goes the other way).")
+                elif operation == "cut" and change < 0.02 * min(each, before) and change < each * len(copies) * 1e-4:
                     self.warn("Most copies do not touch the body.")
                 total += len(copies)
         return {"copies": total}

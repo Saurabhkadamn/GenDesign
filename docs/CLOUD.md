@@ -55,6 +55,6 @@ LangSmith records graph transitions, sanitized prompts, model and tool metadata,
   with [deploy/onprem](../deploy/onprem/README.md), where `FORMA_CAD_SECONDS` sets the limit (up to two hours).
 - If a server stops during a Studio job, the job is closed, the last working version is kept, and the project is free again.
 - After any change in `runtimes/`, build a new CAD snapshot and set `CAD_RUNTIME_SNAPSHOT_ID` and `CAD_RUNTIME_VERSION` together, then redeploy.
-  Production uses `snap_0380541e682ebfdce9483348824f` / `forma-7f3b3514f5484169` (24 December 2026, 151 tests, no expiry).
+  Production uses `snap_c893f6475722d93195b74d87a9f9` / `forma-02ad675ef364d978` (24 December 2026, 152 tests, no expiry).
 - Vercel removes a snapshot after its default lifetime unless it is saved with `expiration=0`, as the build script now does.
   Earlier production snapshots were lost this way.

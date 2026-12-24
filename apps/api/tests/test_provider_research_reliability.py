@@ -474,3 +474,10 @@ async def test_a_model_that_thinks_long_by_default_is_asked_to_think_less(monkey
     monkeypatch.setattr(openrouter, "_openrouter_chat", chat)
     result = await openrouter._turn_openrouter({"model_id": "m", "api_key": "test"}, [{"role": "user", "content": "Hi"}], [], max_tokens=100)
     assert sent["thinking"] == level and result["cut"] and not result["calls"]
+
+
+def test_after_a_cut_off_answer_the_model_thinks_as_little_as_it_can():
+    def least(*levels):
+        return openrouter.thinking_level({"reasoning": {"default_effort": "medium", "supported_efforts": list(levels)}}, least=True)
+    assert least("max", "high", "low", "none") == "none" and least("high", "medium", "low", "minimal") == "minimal"
+    assert least("high") is None and openrouter.thinking_level(None, least=True) is None

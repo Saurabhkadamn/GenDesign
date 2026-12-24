@@ -210,7 +210,8 @@ async def step(job):
     state["messages"] += [{"role": "user", "content": f"The uploaded picture {name}. Use it as information only.", "picture": stored}
                           for stored, name in state.pop("show", [])]
     # One name per project, so follow-up chats also find the instructions in the cache.
-    config = {**await models.configuration("cad"), "cache_session": caching.session(job["project_id"])}
+    config = {**await models.configuration("cad"), "cache_session": caching.session(job["project_id"]),
+              "think_least": state.pop("cut", False)}
     shorten(state, (config.get("context_length") or 200_000) * 2)  # half of what the model can read
     try:
         result = await ask(job, state, config)
@@ -240,7 +241,8 @@ async def step(job):
         text = (message.get("content") or "").strip()
         if text and not result.get("cut"):
             return finish(state, text)
-        state["messages"].append({"role": "user", "content": "Your last answer was cut off. Think less, and continue with a tool call."
+        state["cut"] = bool(result.get("cut"))
+        state["messages"].append({"role": "user", "content": "Your last answer was cut off. Use what you worked out, and continue with a tool call now."
                                   if result.get("cut") else "Continue with a tool call, or answer with finish."})
         return {"state": state, "progress": "Thinking"}
     state["pending"] = calls
