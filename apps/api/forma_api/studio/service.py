@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from .. import db
+from .. import alerts, db
 from ..config import settings
 from ..execution import ExecutionFailure, SandboxExpired, executor
 from . import model as rules
@@ -88,10 +88,13 @@ async def run_cad(job, request, files=()):
     scope = hashlib.sha256(f"forma-studio:{project_id}".encode()).hexdigest()[:32]
     staged["studio.json"] = to_json({**request, "cacheScope": scope})
     staged["identity.json"] = to_json({"runtime": settings().runtime_version})
-    name = design["sandbox"]
+    # The name carries the engine version, so a machine started before an update is never used after it.
+    engine = hashlib.sha256(settings().runtime_version.encode()).hexdigest()[:8]
+    prefix = f"forma-studio-{project_id.replace('-', '')[:20]}-{engine}-"
+    name = design["sandbox"] if (design["sandbox"] or "").startswith(prefix) else None
     for attempt in (1, 2):
         if not name:
-            name = f"forma-studio-{project_id.replace('-', '')[:20]}-{uuid4().hex[:8]}"
+            name = prefix + uuid4().hex[:8]
             await ex.create(name)
             await db.update("designs", {"sandbox": name}, project_id=project_id)
         try:
@@ -204,8 +207,11 @@ async def advance(job_id, worker):
         from ..models import ModelFailure
         if isinstance(exc, ModelFailure):
             outcome = stopped(job, str(exc))
+        elif isinstance(exc, HTTPException) and exc.status_code in (402, 403):  # a limit of the plan was reached
+            outcome = stopped(job, str(exc.detail))
         else:
             log.exception("studio_job_failed")
+            await alerts.report(f"design job: {job['kind']}", type(exc).__name__)
             outcome = stopped(job, "The job stopped because of an internal error.")
     if outcome.get("state") is not None:
         saved = await db.rpc("save_design_job", {"p_job": job_id, "p_worker": worker, "p_state": outcome["state"],

@@ -27,3 +27,22 @@
 .hm-stack ol { margin: 0; padding-left: 20px; list-style: decimal; }
 @media (max-width: 560px) { .hm-new { flex-direction: column; } .hm-body { padding-top: 26px; } }
 .settings-dialog { grid-template-columns: minmax(0, 1fr); }
+.hm-out { justify-self: start; }
+.ws { display: grid; gap: 16px; font-size: 13px; }
+.ws section, .ws form { display: grid; gap: 10px; }
+.ws h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ws p { margin: 0; line-height: 1.5; }
+.ws input:not([type=checkbox]), .ws select { min-width: 0; padding: 8px 10px; background: var(--card); color: var(--foreground); border: 1px solid var(--input); border-radius: 6px; }
+.ws .ws-row { display: flex; align-items: center; gap: 9px; }
+.ws-row > span, .ws-row > input { flex: 1; min-width: 0; }
+.ws-row > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.ws-row strong { font-weight: 600; }
+.ws small { color: var(--muted-foreground); font-size: 12px; }
+.ws-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 12px; }
+.ws-meter > div { flex-basis: 100%; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.ws-meter i { display: block; height: 100%; background: var(--primary); }
+.ws-meter i.full { background: var(--bad); }
+.ws-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.ws-grid label, .ws-field { display: grid; gap: 5px; }
+.ws-plan { padding: 13px; border: 1px solid var(--border); border-radius: 8px; }
+.ws form > button { justify-self: start; }

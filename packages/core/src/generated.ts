@@ -1420,6 +1420,16 @@ export interface components {
             /** Configured */
             configured: boolean;
             profile: components["schemas"]["Profile"] | null;
+            /** @default null */
+            setup: components["schemas"]["SetupView"] | null;
+        };
+        /**
+         * SetupView
+         * @description A person who has signed in with a confirmed address but has no workspace yet.
+         */
+        SetupView: {
+            /** Email */
+            email: string;
         };
         /** Simulate */
         Simulate: {
@@ -1529,6 +1539,32 @@ export interface components {
              */
             surfacingEnabled: boolean;
             limits: components["schemas"]["Limits"];
+            /**
+             * Signupsopen
+             * @default false
+             */
+            signupsOpen: boolean;
+            /**
+             * Trialmonthlyusd
+             * @default 5
+             */
+            trialMonthlyUsd: number;
+            /** Aiprices */
+            aiPrices: {
+                [key: string]: components["schemas"]["AiPrice"];
+            };
+        };
+        /**
+         * AiPrice
+         * @description US dollars per million tokens.
+         */
+        AiPrice: {
+            /** Input */
+            input: number;
+            /** Cached */
+            cached: number;
+            /** Output */
+            output: number;
         };
         /** ChatRequest */
         ChatRequest: {

@@ -163,7 +163,7 @@ function Inspector({ sheet, drawn, names, onChange }: { sheet: SheetSpec; drawn?
   );
 }
 
-export function SheetsView({ state, drafts, busy, onDrafts, onDraw, onRemoveLast }: { state: StudioState; drafts: SheetSpec[] | null; busy: boolean; onDrafts: (sheets: SheetSpec[] | null) => void; onDraw: (sheets: SheetSpec[]) => void; onRemoveLast: (id: string) => void }) {
+export function SheetsView({ state, drafts, busy, byHand, onDrafts, onDraw, onRemoveLast }: { state: StudioState; drafts: SheetSpec[] | null; busy: boolean; byHand: boolean; onDrafts: (sheets: SheetSpec[] | null) => void; onDraw: (sheets: SheetSpec[]) => void; onRemoveLast: (id: string) => void }) {
   const { model, report } = state, sheets = drafts ?? model.drawings;
   const [chosen, setChosen] = useState('');
   const [zoom, setZoom] = useState(1);
@@ -212,7 +212,7 @@ export function SheetsView({ state, drafts, busy, onDrafts, onDraw, onRemoveLast
         {edited && <button className="export-btn" disabled={busy} onClick={() => onDrafts(null)}>Discard changes</button>}
         <button className="primary-btn" disabled={busy || !report?.ok || (!edited && Boolean(current))} onClick={() => onDraw(clean(sheets))}>Update drawing</button>
       </div>
-      <div className="sh-body">
+      <div className={`sh-body ${byHand ? '' : 'plain'}`}>
         <div className="sh-canvas">
           {(edited || !current) && <p className="sh-note" role="status">{problem || (edited ? 'You changed this sheet. Press Update drawing to redraw and save it.' : url ? 'Opening the drawing…' : 'The design changed after these sheets were drawn. Press Update drawing.')}</p>}
           {drawn?.issues.map((i) => <p key={i.id + i.message} className="st-alert">{i.id}: {i.message}</p>)}
@@ -220,7 +220,7 @@ export function SheetsView({ state, drafts, busy, onDrafts, onDraw, onRemoveLast
           {drawn && <Paper sheet={drawn} zoom={zoom} />}
         </div>
         {drawn && <div className="sh-zoom" role="group" aria-label="Zoom"><button aria-label="Smaller" onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><ZoomOut size={15} /></button><span>{Math.round(zoom * 100)}%</span><button aria-label="Larger" onClick={() => setZoom(Math.min(4, zoom + 0.25))}><ZoomIn size={15} /></button></div>}
-        <Inspector key={sheet.id} sheet={sheet} drawn={drawn} names={names} onChange={(change) => onDrafts(sheets.map((s) => (s.id === sheet.id ? { ...s, ...change } : s)))} />
+        {byHand && <Inspector key={sheet.id} sheet={sheet} drawn={drawn} names={names} onChange={(change) => onDrafts(sheets.map((s) => (s.id === sheet.id ? { ...s, ...change } : s)))} />}
       </div>
     </div>
   );

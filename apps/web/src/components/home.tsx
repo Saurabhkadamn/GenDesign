@@ -6,21 +6,53 @@ import type { Profile, Project } from '@forma/core';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { api, post } from '@/lib/api';
 import { PRODUCT } from '@/lib/brand';
+import { remember } from '@/lib/member';
 import { AdminPanel } from './admin-panel';
 import { BrandMark } from './brand-mark';
 import { ThemeButton } from './theme-button';
+import { WorkspacePanel } from './workspace-panel';
 import './home.css';
 
 const SETUP = ['Supabase project, private storage and migrations', 'Administrator account and model encryption key', 'AI model and API key', 'CAD engine image'];
+
+/** Closes the account for good. The email address is typed as the confirmation. */
+function CloseAccount({ email }: { email: string }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open) return <button className="subtle-btn hm-out" onClick={() => setOpen(true)}>Delete my account…</button>;
+  return (
+    <form className="ws" onSubmit={async (e) => {
+      e.preventDefault();
+      setBusy(true);
+      setError('');
+      try {
+        await api('account', { method: 'DELETE', body: JSON.stringify({ email: typed.trim() }) });
+        remember(false);
+        window.history.replaceState(null, '', '/');
+        window.location.reload();
+      } catch (x) { setError((x as Error).message); setBusy(false); }
+    }}>
+      <h3>Delete your account</h3>
+      <p className="muted-copy">This cannot be undone. If you own the workspace, all its projects and files are deleted, and AI use that you bought is lost. Projects that you made in another person&apos;s workspace stay there.</p>
+      {error && <p className="hm-notice bad" role="alert">{error}</p>}
+      <label className="ws-field">Type {email} to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} type="email" autoComplete="off" required /></label>
+      <div className="ws-row"><button type="button" className="export-btn" onClick={() => setOpen(false)}>Keep my account</button>
+        <button className="danger-btn" disabled={busy || typed.trim().toLowerCase() !== email.toLowerCase()}>{busy ? 'Deleting…' : 'Delete everything'}</button></div>
+    </form>
+  );
+}
 
 function SettingsDialog({ profile, configured, onClose }: { profile: Profile | null; configured: boolean; onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="settings-dialog">
-        <DialogHeader><DialogTitle>Settings</DialogTitle><DialogDescription>{profile?.role === 'admin' ? 'AI models, limits and people.' : 'Your account.'}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Settings</DialogTitle><DialogDescription>{profile?.role === 'admin' ? 'AI models, limits, people and customers.' : 'Your workspace, plan and people.'}</DialogDescription></DialogHeader>
         {profile?.role === 'admin' ? <AdminPanel /> : configured ? (
-          <div className="hm-stack"><p>Your administrator manages the AI models and limits.</p>
-            <button className="export-btn" onClick={async () => { await post('auth/logout'); window.location.reload(); }}>Sign out</button></div>
+          <><WorkspacePanel self={profile?.id} />
+            <button className="export-btn hm-out" onClick={async () => { await post('auth/logout'); window.location.reload(); }}>Sign out</button>
+            {profile && <CloseAccount email={profile.email} />}</>
         ) : (
           <div className="hm-stack"><p>These services must be set up on the server first:</p><ol>{SETUP.map((text) => <li key={text}>{text}</li>)}</ol></div>
         )}

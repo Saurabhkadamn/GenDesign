@@ -41,6 +41,14 @@
 .st-right { grid-column: 3; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .st-view { grid-area: 5 / 2; position: relative; min-width: 0; min-height: 0; background: radial-gradient(ellipse at 50% 35%, var(--card), var(--background) 75%); }
 
+/* Designing with the AI: the model fills the page and the parts float on it. */
+@media (min-width: 1101px) {
+  .studio.open .st-view { grid-column: 1 / 3; }
+  .studio.open .st-left { z-index: 1; align-self: start; width: 236px; max-height: calc(100% - 76px); margin: 56px 0 0 12px; border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 2px 8px #0000001a; }
+  .studio.open .st-left section:last-child { border-bottom: 0; }
+}
+.studio .st-hand[aria-pressed='true'] { background: var(--accent); color: var(--accent-foreground); border-color: var(--primary); }
+
 .st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .st-stack, .st-form { display: grid; gap: 12px; align-content: start; }
 .st-form { padding: 14px; }
@@ -134,6 +142,7 @@
 .sh-tabs [aria-selected='true'], .sh-tabs [aria-selected='true']:hover { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
 .studio .sh-new { width: auto; }
 .sh-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; position: relative; }
+.sh-body.plain { grid-template-columns: minmax(0, 1fr); }
 .sh-canvas { overflow: auto; padding: 16px; display: grid; gap: 10px; align-content: start; }
 .sh-paper { display: block; height: auto; border: 1px solid var(--border); box-shadow: 0 2px 10px #0000002e; }
 .sh-note, .st-note { color: var(--warn); background: var(--warn-soft); border-radius: 5px; padding: 7px 11px; }

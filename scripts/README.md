@@ -6,6 +6,7 @@
 | `local/start.mjs` | Starts everything on one computer (`npm run local`) |
 | `local/stack.mjs` | The small local database, sign-in and file storage used by `start.mjs` and the tests |
 | `local/smoke.mjs` | Checks the whole Studio against a running local app |
+| `local/try-model.mjs` | Asks the connected AI model for real designs and reports time, failed rules and cost |
 | `release/qualify_runtime_snapshot.py` | Builds and tests the hosted CAD engine image (`npm run runtime:snapshot`) |
 | `release/select_production_model.py` | Tests and activates an AI model on a deployment |
 | `release/verify_application_release.py`, `verify_drawing_release.py` | Check a hosted release from start to end |

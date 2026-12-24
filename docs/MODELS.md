@@ -12,7 +12,9 @@ The test checks that the model can use tools and that the service answers with t
 | OpenRouter (`openrouter`) | every model on OpenRouter |
 | Chat completions (`openai_compatible`) | Gemini, DeepSeek, Mistral, Grok, Qwen, Bedrock, Vercel AI Gateway, Groq, Together, Fireworks, NVIDIA, Ollama, vLLM, LM Studio, LiteLLM and other servers with this interface |
 
-The model must support tool calling. Small models often fail long designs even when the test passes.
+The model must support tool calling. Small models often fail long designs even when the test passes. To see how good a model
+is, connect it in the local app and run `node scripts/local/try-model.mjs`: it asks for four machines from different fields and one
+change to each, and reports time, failed rules, clashes and cost.
 
 **LiteLLM** is supported as a separate gateway, not as a part of this application. Some of its 2026 releases
 ([March](https://docs.litellm.ai/blog/security-update-march-2026), [October](https://docs.litellm.ai/blog/security-incident-oct-21-2026))

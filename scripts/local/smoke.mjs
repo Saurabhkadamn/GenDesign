@@ -6,6 +6,8 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import { accounts } from './smoke-accounts.mjs';
+import { customers } from './smoke-customers.mjs';
 
 const API = process.env.FORMA_API_ORIGIN ?? 'http://127.0.0.1:8000';
 const ORIGIN = process.env.FORMA_ORIGIN ?? 'http://127.0.0.1:3000';
@@ -268,6 +270,17 @@ const SCRIPTS = [
       ['finish', { message: 'I read both drawings.' }],
     ],
   ],
+  [
+    'Crowd plate',
+    (request) => {
+      const [, length, width] = request.match(/Crowd plate (\d+) by (\d+)/).map(Number);
+      const plate = { length, width, height: 5, position: at(0, 0, 50), operation: 'new' };
+      return [
+        ['edit_design', { operations: [feature('plate', 'box', 'Plate', plate)] }],
+        ['finish', { message: `The plate is ${length} by ${width} mm.` }],
+      ];
+    },
+  ],
 ];
 /** A one-page PDF with real text, as a CAD program would print it. */
 function drawingPdf(lines) {
@@ -424,7 +437,7 @@ const refused = (promise) =>
   );
 
 const { server, seen } = await startModel();
-try {
+work: try {
   await call('auth/login', account);
   if (!process.argv.includes('--connected')) {
     await call('admin/models', {
@@ -441,6 +454,16 @@ try {
     check('private model without a key can be tested and activated', true);
   }
 
+  if (process.argv.includes('--part=accounts')) {
+    await accounts({ call, jar, check, refused, feature });
+    console.log(`\n${passed} checks passed.`);
+    break work;
+  }
+  if (process.argv.includes('--part=customers')) {
+    await customers({ call, check, refused, feature, API, ORIGIN });
+    console.log(`\n${passed} checks passed.`);
+    break work;
+  }
   const project = await call('projects', { name: 'Gear pump (local check)' }),
     base = `studio/${project.id ?? project.project.id}`;
   const run = async (route, body) => {

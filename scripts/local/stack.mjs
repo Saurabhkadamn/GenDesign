@@ -4,7 +4,7 @@
 // It listens on this computer only. For a company server use deploy/onprem instead.
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from 'node:http';
-import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -16,7 +16,8 @@ const word = (name) => {
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 export async function openDatabase(folder, migrations = 'supabase/migrations') {
-  const db = new PGlite(folder);
+  // Decimal numbers arrive as numbers, as from the real REST service, and not as text.
+  const db = new PGlite(folder, { parsers: { 1700: Number } });
   const fresh = !(await db.query("select 1 from pg_namespace where nspname='auth'")).rows.length;
   if (fresh)
     await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
@@ -27,6 +28,8 @@ export async function openDatabase(folder, migrations = 'supabase/migrations') {
       grant execute on function auth.uid() to authenticated;
       create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       create table public.local_migrations(name text primary key); alter table public.local_migrations enable row level security;`);
+  await db.exec(`alter table auth.users add column if not exists email_confirmed_at timestamptz default now(),
+    add column if not exists code text, add column if not exists code_kind text, add column if not exists code_until timestamptz;`);
   for (const file of readdirSync(migrations)
     .filter((f) => f.endsWith('.sql'))
     .sort()) {
@@ -201,8 +204,20 @@ export async function startStack({
     access_token: seal({ kind: 'access', user: user.id, until: Date.now() + 3600e3 }),
     refresh_token: seal({ kind: 'refresh', user: user.id, until: Date.now() + 30 * 86400e3 }),
     expires_in: 3600,
-    user: { id: user.id, email: user.email },
+    user: { id: user.id, email: user.email, email_confirmed_at: user.email_confirmed_at },
   });
+  // No email is sent. The code is printed and kept in mail.json, so that you can try sign-up here.
+  const sendCode = async (email, kind) => {
+    const code = String(randomInt(1e6)).padStart(6, '0');
+    await db.query(
+      "update auth.users set code=$1, code_kind=$2, code_until=now()+interval '1 hour' where email=$3",
+      [code, kind, email],
+    );
+    writeFileSync(path.join(folder, 'mail.json'), JSON.stringify({ email, kind, code }), {
+      mode: 0o600,
+    });
+    console.log(`[email] To ${email}: your code is ${code}`);
+  };
   const userOf = async (token, kind) => {
     const claim = open(token);
     if (claim.kind !== kind) throw fail(401, 'Invalid token');
@@ -212,7 +227,7 @@ export async function startStack({
   };
   const addUser = async (email, password) => {
     const id = randomUUID();
-    await db.query('insert into auth.users values($1,$2,$3)', [
+    await db.query('insert into auth.users(id,email,password) values($1,$2,$3)', [
       id,
       email.toLowerCase(),
       hash(password),
@@ -256,6 +271,7 @@ export async function startStack({
         ).rows[0];
         if (!user || !matches(String(data.password), user.password))
           throw fail(400, 'Invalid login');
+        if (!user.email_confirmed_at) throw fail(400, 'Email not confirmed');
         return session(user);
       }
       if (route === 'user') {
@@ -265,11 +281,54 @@ export async function startStack({
             hash(json().password),
             user.id,
           ]);
-        return { id: user.id, email: user.email };
+        return { id: user.id, email: user.email, email_confirmed_at: user.email_confirmed_at };
+      }
+      if (['signup', 'resend', 'recover', 'verify'].includes(route) && request.method === 'POST') {
+        const data = json(),
+          email = String(data.email).toLowerCase();
+        const find = async () =>
+          (await db.query('select * from auth.users where email=$1', [email])).rows[0];
+        let user = await find();
+        if (route === 'signup') {
+          if (user?.email_confirmed_at) return { id: randomUUID(), email }; // the real service does not tell either
+          if (!user) user = await addUser(email, String(data.password));
+          await db.query('update auth.users set email_confirmed_at=null, password=$1 where id=$2', [
+            hash(String(data.password)),
+            user.id,
+          ]);
+          await sendCode(email, 'email');
+          return { id: user.id, email };
+        }
+        if (route === 'resend') {
+          if (user && !user.email_confirmed_at) await sendCode(email, 'email');
+          return {};
+        }
+        if (route === 'recover') {
+          if (user) await sendCode(email, 'recovery');
+          return {};
+        }
+        if (
+          !user?.code ||
+          user.code !== String(data.token) ||
+          user.code_kind !== data.type ||
+          user.code_until < new Date()
+        )
+          throw fail(403, 'Token has expired or is invalid');
+        await db.query(
+          'update auth.users set code=null, email_confirmed_at=coalesce(email_confirmed_at,now()) where id=$1',
+          [user.id],
+        );
+        return session(await find());
       }
       if (route === 'logout') return {};
       if (route.startsWith('admin/users') && admin) {
         const id = route.split('/')[2];
+        if (request.method === 'GET')
+          return {
+            users: (
+              await db.query('select id,email,email_confirmed_at,now() created_at from auth.users order by id')
+            ).rows,
+          };
         if (request.method === 'POST') return addUser(json().email, json().password);
         if (request.method === 'PUT')
           await db.query('update auth.users set password=$1 where id=$2', [

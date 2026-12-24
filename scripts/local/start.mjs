@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { startPolar } from './polar.mjs';
 import { startStack } from './stack.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -28,6 +29,7 @@ for (const [name, file, project] of [
   }
 const ports = {
   stack: 54329,
+  polar: 54331,
   api: Number(process.env.FORMA_API_PORT ?? 8000),
   web: Number(process.env.PORT ?? 3000),
 };
@@ -49,6 +51,7 @@ const keyFile = path.join(folder, 'keys.json'),
   accountFile = path.join(folder, 'account.json');
 const serviceKey = randomBytes(24).toString('hex');
 const stack = await startStack({ folder, port: ports.stack, serviceKey });
+const polar = await startPolar({ port: ports.polar, api: `http://127.0.0.1:${ports.api}` });
 if (!existsSync(keyFile))
   writeFileSync(keyFile, JSON.stringify({ encryption: randomBytes(32).toString('base64') }), {
     mode: 0o600,
@@ -78,6 +81,10 @@ const env = {
   FORMA_ALLOWED_ORIGINS: `http://127.0.0.1:${ports.web},http://localhost:${ports.web}`,
   FORMA_API_ORIGIN: `http://127.0.0.1:${ports.api}`,
   LANGSMITH_TRACING: 'false',
+  FORMA_PUBLIC_SITE: process.env.FORMA_PUBLIC_SITE ?? 'true',
+  CRON_SECRET: 'local-daily-tasks',
+  RESEND_API_KEY: '',
+  ...polar.env,
   NEXT_TELEMETRY_DISABLED: '1',
 };
 const children = [
@@ -120,6 +127,7 @@ async function stop(code = 0) {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill();
+  polar.close();
   await stack.close();
   process.exit(code);
 }

@@ -8,9 +8,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from . import db, models, repository as repo
+from .accounts import confirmed, refuse_older_engine
 from .config import settings
 from .contracts import AppSettings, ChatRequest, ResumeRequest, SessionView, TERMINAL, Project, WorkspaceState, Run, ModelConfigView, ModelOptions
-from .security import clear_session, decrypt_secret_set, encrypt_secret, encrypt_secret_set, require_profile, same_origin, set_session
+from .security import clear_session, decrypt_secret_set, encrypt_secret, encrypt_secret_set, require_profile, same_origin, set_session, signed_in
 from .providers.openai_compatible import base_url as compatible_base_url, is_private_endpoint
 from .providers.capabilities import validate_candidate
 from .drawing_contracts import DrawingRequest, DrawingSubmission
@@ -18,12 +19,45 @@ from .drawing_contracts import DrawingRequest, DrawingSubmission
 router = APIRouter(prefix="/api")
 
 
-@router.get('/maintenance/research-dispatch')
-async def reconcile_research_dispatch(request: Request):
+def scheduled(request: Request):
+    """Only the scheduler knows this secret."""
     import hmac
     secret = os.getenv('CRON_SECRET','')
-    if not secret or not hmac.compare_digest(request.headers.get('authorization',''), 'Bearer '+secret):
+    if not secret or not hmac.compare_digest(request.headers.get('authorization','').encode(), ('Bearer '+secret).encode()):
         raise HTTPException(401,'Unauthorized')
+
+
+@router.get('/maintenance/daily')
+async def daily(request: Request):
+    """Everything that runs once a day. One failed task never stops the others."""
+    from . import alerts, backup, payments
+    scheduled(request)
+    done = {}
+    for name, task in (('research', lambda: reconcile_research_dispatch(request)), ('payments', payments.sync_all), ('backup', backup.make)):
+        try:
+            done[name] = await task()
+        except Exception as exc:
+            await alerts.report(f'daily task: {name}', type(exc).__name__)
+            done[name] = 'failed'
+    return done
+
+
+@router.get('/admin/health')
+async def health(request: Request, response: Response):
+    """The last errors and the daily copies of the database, with links that work for ten minutes."""
+    from . import backup
+    from .studio.service import public_storage
+    await require_profile(request, response, admin=True)
+    copies = await backup.names()
+    paths = [f'{backup.FOLDER}/{name}' for name in copies]
+    signed = await db.storage('object/sign/cad-private', 'POST', body={'expiresIn': 600, 'paths': paths}) if paths else []
+    return {'errors': await db.rest('app_errors', params={'select': 'place,kind,created_at', 'order': 'id.desc', 'limit': 20}),
+            'backups': [{'name': name, 'url': public_storage(row['signedURL']) + f'&download=backup-{name}'} for name, row in zip(copies, signed)]}
+
+
+@router.get('/maintenance/research-dispatch')
+async def reconcile_research_dispatch(request: Request):
+    scheduled(request)
     if os.getenv('FORMA_RESEARCH_RECONCILIATION','false').lower()!='true':
         return {'enabled':False}
     from .services.dispatch import reconcile_prepared_dispatches
@@ -60,11 +94,16 @@ async def session(request: Request, response: Response):
     if not settings().configured:
         return {"configured": False, "profile": None}
     try:
-        profile = await require_profile(request, response, allow_password=True)
+        user, _ = await signed_in(request, response)
     except HTTPException as exc:
         if exc.status_code != 401:
             raise
-        profile = None
+        return {"configured": True, "profile": None}
+    profile = await db.one("profiles", {"id": f"eq.{user['id']}"}, required=False)
+    if not profile and confirmed(user):
+        return {"configured": True, "profile": None, "setup": {"email": user["email"]}}
+    if not profile or not profile["active"]:
+        raise HTTPException(403, "This account is not active. Contact your administrator.")
     return {"configured": True, "profile": profile}
 
 
@@ -133,6 +172,7 @@ async def store_brief(project_id: str, request: Request, response: Response):
     await repo.owned_project(project_id,profile['id'])
     if profile.get('is_public_demo'):
         raise HTTPException(403,'Stored research briefs are not enabled for public demo accounts.')
+    await refuse_older_engine(profile)
     data = await body(request,1_200_000)
     title = text(data,'title',1,200)
     content = text(data,'content',1,1_000_000)
@@ -163,6 +203,7 @@ async def submit_drawings(project_id: str, request: Request, response: Response)
     profile = await require_profile(request, response)
     project_id = repo.identifier(project_id)
     await repo.owned_project(project_id, profile['id'])
+    await refuse_older_engine(profile)
     if os.getenv('VERCEL') == '1' and not os.getenv('SUPABASE_DATABASE_URL'):
         raise HTTPException(503, 'Drawing job checkpoint storage is not configured.')
     payload = DrawingRequest.model_validate(await body(request, 180000))
@@ -204,7 +245,7 @@ async def dispatch(path: str, request: Request, response: Response):
         data = await body(request, 5000)
         result = await db.auth("token?grant_type=password", method="POST", body={"email": text(data, "email", 3, 254), "password": text(data, "password", 1, 256)})
         profile = await db.one("profiles", {"id": f"eq.{result['user']['id']}"}, required=False)
-        if not profile or not profile["active"]:
+        if profile and not profile["active"] or not profile and not confirmed(result["user"]):
             raise HTTPException(403, "This account is not active.")
         set_session(response, result)
         return {"profile": profile}
@@ -229,11 +270,11 @@ async def dispatch(path: str, request: Request, response: Response):
         return {"ok": True}
     if path == "projects":
         if method == "GET":
-            return await db.rest("projects", params={"owner_id": f"eq.{owner}", "order": "updated_at.desc"})
+            return await db.rpc("projects_for", {"p_user": owner})
         if method == "POST":
             name = text(await body(request), "name", 1, 100)
             response.status_code = 201
-            return (await db.insert("projects", {"name": name, "owner_id": owner}))[0]
+            return (await db.rpc("create_project", {"p_user": owner, "p_name": name}))[0]
     if parts[0] == "projects" and len(parts) >= 2:
         project_id = repo.identifier(parts[1])
         project = await repo.owned_project(project_id, owner)
@@ -244,6 +285,7 @@ async def dispatch(path: str, request: Request, response: Response):
                 raise HTTPException(403, "The shared demo account cannot delete projects.")
             return {"ok": True, "filesRemoved": await repo.delete_project(project_id, owner)}
         if len(parts) == 3 and parts[2] == "chat" and method == "POST":
+            await refuse_older_engine(profile)
             if os.getenv("VERCEL") == "1" and not os.getenv("SUPABASE_DATABASE_URL"):
                 raise HTTPException(503, "LangGraph checkpoint storage is not configured. Add the server-only Supabase transaction-pooler URL.")
             payload = ChatRequest.model_validate(await body(request))
@@ -276,6 +318,8 @@ async def dispatch(path: str, request: Request, response: Response):
         if len(parts) == 2 and method == "GET":
             return run
         if len(parts) == 3 and method == "POST":
+            if parts[2] != "cancel":
+                await refuse_older_engine(profile)
             if run.get("backend_version") != 3 or run.get("execution_environment") != settings().environment:
                 raise HTTPException(409, "This run belongs to another runtime. Start a new request here.")
             if profile.get("is_public_demo") and parts[2] in ("continue", "resume"):
@@ -485,6 +529,9 @@ async def dispatch(path: str, request: Request, response: Response):
             user_id = result.get("id", (result.get("user") or {}).get("id"))
             try:
                 await db.insert("profiles", {"id": user_id, "email": email, "display_name": name, "must_change_password": True})
+                # The administrator made this account, so it gets a workspace without limits. Plans can change that later.
+                workspace = await db.rpc("workspace_of", {"p_user": user_id})
+                await db.update("workspaces", {"plan": "internal"}, id=workspace)
             except Exception:
                 await db.auth(f"admin/users/{user_id}", method="DELETE", admin=True)
                 raise

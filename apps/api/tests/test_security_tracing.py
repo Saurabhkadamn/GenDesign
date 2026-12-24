@@ -18,7 +18,9 @@ def test_role_bound_encryption_and_http_only_cookies(monkeypatch):
         security.decrypt_secret(encrypted, "cad")
     response = Response()
     security.set_session(response, {"access_token": "access", "refresh_token": "refresh"})
-    assert all("HttpOnly" in cookie and "Secure" in cookie and "Path=/api" in cookie for cookie in response.headers.getlist("set-cookie"))
+    *session, member = response.headers.getlist("set-cookie")
+    assert len(session) == 2 and all("HttpOnly" in cookie and "Secure" in cookie and "Path=/api" in cookie for cookie in session)
+    assert member.startswith("member=1;") and "Secure" in member  # readable by the page, and holds nothing about the person
 
 
 @pytest.mark.parametrize("origin", [None, "https://attacker.example", "http://localhost:3000.evil.example"])
@@ -133,6 +135,10 @@ def test_continue_does_not_change_operations_for_an_active_run(monkeypatch):
     async def unexpected_retry(*args, **kwargs):
         raise AssertionError("An active run's operation receipts must not be changed")
 
+    async def allowed(profile):
+        pass
+
+    monkeypatch.setattr(api, "refuse_older_engine", allowed)
     monkeypatch.setattr(api, "require_profile", profile)
     monkeypatch.setattr(api.repo, "owned_run", owned_run)
     monkeypatch.setattr(engine, "authorize_ambiguous_retry", unexpected_retry)
@@ -174,6 +180,10 @@ def test_v4_continue_uses_atomic_resume_authorization(monkeypatch):
     async def unexpected(*args, **kwargs):
         raise AssertionError("V4 retry authorization belongs to the resume transaction")
 
+    async def allowed(profile):
+        pass
+
+    monkeypatch.setattr(api, "refuse_older_engine", allowed)
     monkeypatch.setattr(api, "require_profile", profile)
     monkeypatch.setattr(api.repo, "owned_run", owned_run)
     monkeypatch.setattr(runs, "resume", resume)

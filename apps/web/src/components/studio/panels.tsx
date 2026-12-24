@@ -52,7 +52,7 @@ export function ChatPanel({ state, picks, busy, used, working, onSend }: { state
         {state.messages.map((m) => <div key={m.id} className={`st-message ${m.role}`}>{m.role === 'assistant' ? <MessageResponse>{m.content}</MessageResponse> : m.content}</div>)}
         {working && <div className="st-message assistant st-thinking"><LoaderCircle size={14} className="spin" />{working}…</div>}
       </div>
-      {!state.aiReady && <p className="st-note" role="status">The AI chat needs a model first. <Link href="/?settings">Add your key in Settings</Link>. Everything else works without it.</p>}
+      {!state.aiReady && <p className="st-note" role="status">The AI chat is not connected yet. An administrator adds the model in <Link href="/?settings">Settings</Link>. Everything else works without it.</p>}
       {picks.length > 0 && <p className="st-muted">Sent with your message: {picks.map((p) => p.label).join('; ')}</p>}
       <form onSubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea rows={3} aria-label="Message" value={text} placeholder={state.number ? 'Make the wall 4 mm and keep the screws long enough' : 'What should it do? Give the sizes you know.'}
@@ -64,7 +64,7 @@ export function ChatPanel({ state, picks, busy, used, working, onSend }: { state
   );
 }
 
-export function ChecksPanel({ model, report, busy, onSend }: { model: Model; report: Report | null; busy: boolean; onSend: Send }) {
+export function ChecksPanel({ model, report, busy, byHand, onSend }: { model: Model; report: Report | null; busy: boolean; byHand: boolean; onSend: Send }) {
   const [form, setForm] = useState({ name: '', expression: '', source: '' });
   return (
     <div className="st-stack">
@@ -85,10 +85,11 @@ export function ChecksPanel({ model, report, busy, onSend }: { model: Model; rep
           {c.actual !== undefined && <p>Now {round(c.actual)}, limit {round(c.limit)}</p>}
           {c.message && <p className="st-muted">{c.message}</p>}
           {c.source && <p className="st-muted">Source: {c.source}</p>}
-          <button className="subtle-btn" disabled={busy} onClick={() => onSend([{ op: 'remove_check', id: c.id }], `Removed check ${c.name}`)}>Remove</button>
+          {byHand && <button className="subtle-btn" disabled={busy} onClick={() => onSend([{ op: 'remove_check', id: c.id }], `Removed check ${c.name}`)}>Remove</button>}
         </section>
       ))}
-      <form className="st-form st-box" onSubmit={(e) => {
+      {!byHand && <p className="st-muted">{report?.checks.length ? 'To add or change a rule, tell the AI in the chat.' : 'No rules yet. Tell the AI what must stay true, for example “keep it under 2.5 kg”.'}</p>}
+      {byHand && <form className="st-form st-box" onSubmit={(e) => {
         e.preventDefault();
         onSend([{ op: 'set_check', check: { id: freshId('check', model.checks.map((c) => c.id)), ...form } }], `Added check ${form.name}`);
         setForm({ name: '', expression: '', source: '' });
@@ -99,7 +100,7 @@ export function ChecksPanel({ model, report, busy, onSend }: { model: Model; rep
           <small>Use your parameters and volume, area, mass, size_x, gap(a, b), overlap(a, b), calc(calculation, line).</small></label>
         <label>Where it comes from<input value={form.source} placeholder="Customer drawing 12, note 4" onChange={(e) => setForm({ ...form, source: e.target.value })} /></label>
         <button className="primary-btn" disabled={busy}>Add rule</button>
-      </form>
+      </form>}
     </div>
   );
 }
@@ -213,8 +214,8 @@ export function StudyPanel({ state, picks, busy, onSend, onRun, onView }: { stat
       })}
       <h3>New simulation (FEA)</h3>
       {!state.model.features.length ? <p className="st-muted">Add a part first. Then you can test its strength, vibration, buckling and heat here.</p>
-        : !state.report?.ok ? <p className="st-alert">Fix the red steps in the feature tree first.</p>
-        : !state.model.studies.length && <ol className="st-steps"><li>Choose a material under Parts on the left.</li><li>Pick a study below. Click a face, then say how it is held and what pushes on it.</li><li>Save the study, then press Run.</li></ol>}
+        : !state.report?.ok ? <p className="st-alert">One step of the design does not work. Fix it first.</p>
+        : !state.model.studies.length && <ol className="st-steps"><li>Give the part a material: tell the AI, or choose it with Edit by hand.</li><li>Pick a study below. Click a face, then say how it is held and what pushes on it.</li><li>Save the study, then press Run.</li></ol>}
       <div className="st-actions st-wrap">{(Object.keys(KINDS) as Study['type'][]).map((type) => <button key={type} className="export-btn" disabled={!state.report?.ok} onClick={() => setEditing({ id: freshId(type, state.model.studies.map((s) => s.id)), type, name: `${KINDS[type]} study` })}>{KINDS[type]}</button>)}</div>
       <p className="st-muted">These studies help you compare designs early. They do not replace approval by a qualified engineer.</p>
     </div>

@@ -12,6 +12,7 @@ export type DatumSpec = components['schemas']['DatumSpec'];
 export type FeatureControlFrame = components['schemas']['FeatureControlFrame'];
 export type ExecutionLimits = components['schemas']['Limits'];
 export type Profile = components['schemas']['Profile'];
+export type SessionView = components['schemas']['SessionView'];
 export type Project = components['schemas']['Project'];
 export type Revision = components['schemas']['Revision'];
 export type Run = components['schemas']['Run'];

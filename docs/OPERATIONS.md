@@ -4,7 +4,7 @@ This page is about the hosted version. For your own server see [deploy/onprem](.
 
 ## Before inviting an engineer
 
-1. Apply the migration to a dedicated Supabase project. Disable public email signup in Auth settings.
+1. Apply the migration to a dedicated Supabase project. Keep public email signup off in the Auth settings until you follow [ACCOUNTS.md](ACCOUNTS.md).
 2. Configure the server and publishable environment variables from `apps/api/.env.example` and `apps/web/.env.example`.
 3. Create the administrator with `deploy/onprem/create_admin.py`. It asks for the password and hides it.
 4. Create the pinned runtime snapshot with `npm run runtime:snapshot`. This consumes sandbox resources; run it deliberately.
@@ -36,6 +36,26 @@ do not rotate the master key without re-encrypting the existing envelopes.
 
 If a workflow is interrupted, inspect its run ID in Vercel and its corresponding `runs`/`run_private` records using authorized server tools.
 Never paste raw private checkpoints into a support ticket: they contain source, prompts, and private model output.
+
+## Backups and errors
+
+Vercel calls `/api/maintenance/daily` every night. It checks the payments and saves a copy of the database to `backups/` in the
+private storage. Seven copies are kept, and the administrator can download them in Settings, Customers. The storage is in the same
+Supabase project, so **download a copy regularly and keep it somewhere else**. Not in the copy: passwords, uploaded and exported
+files, and saved steps of running chats.
+
+To restore into a new project: apply all migrations, then
+
+    python scripts/restore_backup.py 2026-12-24.json.gz restore.sql
+    psql "$SUPABASE_DATABASE_URL" -v ON_ERROR_STOP=1 -f restore.sql
+
+It refuses a database that already has projects. Keep the same `MODEL_ENCRYPTION_KEY`, and tell people to use "Forgot password".
+The restore was tested on the local database, not yet on a new Supabase project.
+
+Unexpected errors are listed in Settings for 30 days, without private content. For an email as well, at most one an hour for the same
+error, set `RESEND_API_KEY`, `FORMA_EMAIL_FROM` and `FORMA_ALERT_EMAIL`.
+
+Tracing (LangSmith) never receives the chats of customers with a plan. It works only for workspaces without limits.
 
 ## Known release gates
 

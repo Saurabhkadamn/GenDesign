@@ -152,7 +152,11 @@ async def export(project_id: str, data: Export, request: Request, response: Resp
 
 @router.post("/{project_id}/files", status_code=201)
 async def add_file(project_id: str, data: Upload, request: Request, response: Response):
-    project, _ = await enter(project_id, request, response, write=True)
+    project, profile = await enter(project_id, request, response, write=True)
+    found = await db.rpc("workspace_state", {"p_user": profile["id"]})
+    most = found["plan"]["storage_mb"]
+    if most is not None and found["used"]["storageMb"] + data.bytes / 1048576 > most:
+        raise HTTPException(402, "Your plan has no room for this file. Delete a project, or open Settings to see the plans.")
     suffix = PurePosixPath(data.name.replace("\\", "/")).suffix.lower()
     if suffix not in OPENS:
         raise HTTPException(415, f"{PRODUCT} cannot open {suffix or 'this file'} directly. In the program that made it, save the "

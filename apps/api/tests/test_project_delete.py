@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from forma_api import db, execution
 from forma_api.repositories import projects
 
-OWNER, PROJECT = "o", "p"
+OWNER, PROJECT = "o", "00000000-0000-4000-8000-000000000001"
 
 
 class Store:
@@ -30,6 +30,8 @@ class Store:
         return [{"name": n, "id": n if is_file else None} for n, is_file in rows][body["offset"]:body["offset"] + body["limit"]]
 
     async def rpc(self, name, data):
+        if name == "project_for":
+            return [{"id": PROJECT, "owner_id": OWNER}]
         self.order.append(name)
         return "box"
 
@@ -57,6 +59,8 @@ async def test_nothing_is_removed_when_the_database_refuses(monkeypatch):
     store = Store(monkeypatch, [f"studio/{PROJECT}/a.glb"])
 
     async def busy(name, data):
+        if name == "project_for":
+            return [{"id": PROJECT, "owner_id": OWNER}]
         raise HTTPException(409, "This project is still working.")
     monkeypatch.setattr(db, "rpc", busy)
     with pytest.raises(HTTPException):

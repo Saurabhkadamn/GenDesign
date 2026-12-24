@@ -301,11 +301,21 @@ class Limits(Contract):
     storageBudgetBytes: int = Field(default=800000000, ge=1048576, le=900000000)
 
 
+class AiPrice(Contract):
+    """US dollars per million tokens."""
+    input: float = Field(ge=0, le=1000)
+    cached: float = Field(ge=0, le=1000)
+    output: float = Field(ge=0, le=5000)
+
+
 class AppSettings(Contract):
     emergencyStop: bool = False
     engineeringEnabled: bool = True
     surfacingEnabled: bool = True
     limits: Limits = Field(default_factory=Limits)
+    signupsOpen: bool = False
+    trialMonthlyUsd: float = Field(default=5, ge=0, le=100000)
+    aiPrices: dict[str, AiPrice] = Field(default_factory=dict, max_length=50)
 
 
 class ChatRequest(Contract):
@@ -412,9 +422,15 @@ class Profile(BaseModel):
     is_public_demo: bool = False
 
 
+class SetupView(Contract):
+    """A person who has signed in with a confirmed address but has no workspace yet."""
+    email: str
+
+
 class SessionView(Contract):
     configured: bool
     profile: Profile | None
+    setup: SetupView | None = None
 
 
 class RunEvent(BaseModel):

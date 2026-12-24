@@ -25,11 +25,16 @@ def identifier(value: str) -> str:
 
 
 async def owned_project(project_id: str, owner_id: str):
-    return await db.one("projects", {"id": f"eq.{identifier(project_id)}", "owner_id": f"eq.{owner_id}"})
+    """A project that this person's workspace owns."""
+    rows = await db.rpc("project_for", {"p_project": identifier(project_id), "p_user": owner_id})
+    if not rows:
+        raise HTTPException(404, "Record not found.")
+    return rows[0]
 
 
 async def delete_project(project_id: str, owner_id: str) -> bool:
     """Delete a project's records, then its files. Returns False when some files could not be removed."""
+    maker = (await owned_project(project_id, owner_id))["owner_id"]  # older files are filed under the person who made the project
     sandbox = await db.rpc("delete_project", {"p_project": project_id, "p_owner": owner_id})
     if sandbox:
         from ..execution import executor
@@ -37,7 +42,7 @@ async def delete_project(project_id: str, owner_id: str) -> bool:
             await executor().destroy(sandbox)
         except Exception:
             log.warning("project_sandbox_left")  # it also ends by itself
-    done = await asyncio.gather(db.remove_folder(f"studio/{project_id}"), db.remove_folder(f"{owner_id}/{project_id}"),
+    done = await asyncio.gather(db.remove_folder(f"studio/{project_id}"), db.remove_folder(f"{maker}/{project_id}"),
                                 return_exceptions=True)
     left = [item for item in done if isinstance(item, BaseException)]
     if left:

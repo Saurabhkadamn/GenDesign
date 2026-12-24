@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { TracingPanel } from './tracing-panel';
+import { CustomersPanel } from './customers-panel';
+import { WorkspacePanel } from './workspace-panel';
 import { findPreset, PRESETS, presetFor } from './model-presets';
 import {
   defaultLimits,
@@ -79,7 +81,7 @@ function UsageTable({ rows }: { rows: Usage[] }) {
 }
 
 export function AdminPanel() {
-  const [tab, setTab] = useState<'models' | 'controls' | 'users' | 'tracing'>('models');
+  const [tab, setTab] = useState<'models' | 'controls' | 'users' | 'customers' | 'workspace' | 'tracing'>('models');
   const [models, setModels] = useState<ModelConfigView[]>([]);
   const [modelOptions, setModelOptions] = useState<ModelOptions | null>(null);
   const [catalogNotice, setCatalogNotice] = useState('');
@@ -90,6 +92,9 @@ export function AdminPanel() {
     engineeringEnabled: true,
     surfacingEnabled: true,
     limits: defaultLimits,
+    signupsOpen: false,
+    trialMonthlyUsd: 5,
+    aiPrices: {},
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -168,9 +173,15 @@ export function AdminPanel() {
           <Users size={14} />
           Accounts
         </button>
+        <button className={tab === 'customers' ? 'active' : ''} onClick={() => setTab('customers')}>Customers</button>
+        <button className={tab === 'workspace' ? 'active' : ''} onClick={() => setTab('workspace')}>My workspace</button>
         <button className={tab === 'tracing' ? 'active' : ''} onClick={() => setTab('tracing')}>Traces</button>
       </div>
       {tab === 'tracing' && <TracingPanel />}
+      {tab === 'workspace' && <WorkspacePanel />}
+      {loaded && tab === 'customers' && (
+        <CustomersPanel settings={settings} model={models.find((m) => m.role === 'cad') ?? models.find((m) => m.role === 'coordinator')} onSettings={setSettings} />
+      )}
       {!loaded && !notice && <p className="muted-copy">Loading settings…</p>}
       {loaded && tab === 'models' && (
         <div className="model-settings">

@@ -10,7 +10,7 @@ import json
 from .. import db, models
 from ..brand import PRODUCT
 from ..providers import caching
-from . import model as rules, service
+from . import model as rules, service, spend
 
 MAX_STEPS, KEEP_FULL = 80, 6
 # About 50,000 tokens of chat before old tool results are shortened, and 15,000 more before the next time.
@@ -186,7 +186,7 @@ async def sendable(job, messages):
 
 
 async def ask(job, state, config):
-    result = await models.turn(config, await sendable(job, state["messages"]), TOOLS, max_tokens=16000)
+    result = await spend.paid_turn(job, config, state["messages"], await sendable(job, state["messages"]), TOOLS)
     usage = state.setdefault("usage", {"model": config["model_id"], "calls": 0, "input": 0, "cached": 0, "written": 0, "output": 0})
     usage["calls"] += 1
     for name, key in (("input", "inputTokens"), ("cached", "cachedTokens"), ("written", "cacheWriteTokens"), ("output", "outputTokens")):

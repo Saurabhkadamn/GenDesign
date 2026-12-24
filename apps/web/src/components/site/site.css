@@ -1,0 +1,47 @@
+.site { min-height: 100dvh; background: var(--background); font-size: 16px; line-height: 1.6; }
+.site a:not([class]) { color: var(--primary); text-underline-offset: 3px; }
+.site img { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+.site h2 { margin: 0 0 12px; font-size: 27px; line-height: 1.25; font-weight: 600; letter-spacing: -0.5px; text-wrap: balance; }
+.site p { margin: 0 0 14px; }
+.si-muted { color: var(--muted-foreground); font-size: 14px; }
+.si-top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 11px 24px; background: var(--card); border-bottom: 1px solid var(--border); font-size: 14px; }
+.si-top nav { display: flex; gap: 20px; }
+.si-top nav a, .si-foot nav a { color: var(--foreground) !important; text-decoration: none; }
+.si-top nav a:hover, .si-foot nav a:hover { text-decoration: underline; }
+.site main > section { max-width: 1140px; margin: 0 auto; padding: 52px 24px; scroll-margin-top: 56px; }
+.si-hero h1 { max-width: 15ch; margin: 0 0 16px; font-size: clamp(36px, 6vw, 62px); line-height: 1.05; font-weight: 600; letter-spacing: -0.035em; }
+.si-hero > p { max-width: 54ch; font-size: 19px; }
+.si-hero img { margin-top: 26px; box-shadow: 0 18px 50px -22px #0b1a3566; }
+.si-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--muted-foreground); }
+.si-start strong { color: var(--foreground); }
+.site .primary-btn { display: inline-flex; padding: 11px 20px; border-radius: 7px; background: var(--primary); color: var(--primary-foreground); font-size: 15px; font-weight: 600; text-decoration: none; }
+.site .export-btn { text-decoration: none; font-size: 14px; color: var(--foreground); justify-content: center; }
+.si-row { display: grid; grid-template-columns: 5fr 7fr; gap: 28px 56px; align-items: center; }
+.si-row:has(> img:first-child) { grid-template-columns: 7fr 5fr; }
+.si-facts { margin: 0; padding: 0; list-style: none; }
+.si-facts li { padding: 14px 0; border-top: 1px solid var(--border); }
+.si-facts strong { display: block; font-weight: 600; }
+.si-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin: 20px 0; }
+.si-plans section { display: flex; flex-direction: column; gap: 10px; padding: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 9px; }
+.si-plans h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.si-plans ul { flex: 1; margin: 0 0 8px; padding: 0 0 0 18px; list-style: disc; font-size: 14px; }
+.site .si-price { margin: 0; color: var(--muted-foreground); }
+.si-price strong { color: var(--foreground); font-size: 34px; font-weight: 600; letter-spacing: -1px; }
+.site .si-plans .primary-btn, .site .si-plans .export-btn { justify-content: center; padding: 10px; font-size: 14px; }
+.site main > .si-questions { max-width: 760px; margin-left: max(0px, calc(50% - 570px)); }
+.si-questions details { border-top: 1px solid var(--border); padding: 14px 0; }
+.si-questions summary { font-weight: 600; cursor: pointer; }
+.si-questions details p { margin: 8px 0 0; }
+.si-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding: 24px; border-top: 1px solid var(--border); font-size: 14px; color: var(--muted-foreground); }
+.si-foot nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.si-text { max-width: 720px; margin: 0 auto; padding: 44px 24px 70px; }
+.si-text h1 { margin: 0 0 6px; font-size: 34px; font-weight: 600; letter-spacing: -0.8px; }
+.si-text h2 { margin: 30px 0 8px; font-size: 19px; letter-spacing: -0.2px; }
+.si-text ul { margin: 0 0 14px; padding-left: 20px; list-style: disc; }
+.si-text li { margin-bottom: 5px; }
+.site .si-draft { padding: 10px 14px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); }
+@media (max-width: 900px) {
+  .si-row, .si-row:has(> img:first-child) { grid-template-columns: minmax(0, 1fr); }
+  .site main > section { padding-top: 34px; padding-bottom: 34px; }
+}
+@media (max-width: 560px) { .si-top nav { display: none; } .si-top { padding: 10px 16px; } }

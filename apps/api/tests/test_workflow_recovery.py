@@ -69,6 +69,8 @@ def test_recovery_endpoint_requires_admin_and_owned_run(monkeypatch,role,expecte
         assert run_id=='run' and owner=='owner'
         return {'id':run_id,'backend_version':3,'execution_environment':api.settings().environment}
     async def wake(run): called.append(run);return {'woken':True}
+    async def allowed(profile): pass
+    monkeypatch.setattr(api,'refuse_older_engine',allowed)
     monkeypatch.setattr(api,'require_profile',profile)
     monkeypatch.setattr(api.repo,'owned_run',owned)
     monkeypatch.setattr(recovery,'wake_queued_run',wake)

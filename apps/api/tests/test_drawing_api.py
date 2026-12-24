@@ -28,6 +28,8 @@ def setup(monkeypatch):
     async def snapshot(base):assert base==BASE;return deepcopy(SNAPSHOT)
     async def rpc(name,body):captured.append((name,body));return RUN
     async def dispatch(run):assert run==RUN;captured.append('dispatched')
+    async def allowed(profile):pass
+    monkeypatch.setattr(api,'refuse_older_engine',allowed)
     monkeypatch.setattr(api,'require_profile',profile);monkeypatch.setattr(api.repo,'owned_project',owned)
     monkeypatch.setattr(api.repo,'load_snapshot',snapshot);monkeypatch.setattr(api.db,'one',one)
     monkeypatch.setattr(api.db,'rpc',rpc);monkeypatch.setattr(runner,'dispatch_run',dispatch)

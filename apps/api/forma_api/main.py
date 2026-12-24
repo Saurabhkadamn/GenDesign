@@ -7,10 +7,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from . import db
+from . import alerts, db
+from .accounts import router as accounts_router
 from .api import router
 from .brand import PRODUCT
 from .config import settings
+from .payments import router as payments_router
 from .studio.routes import router as studio_router
 from .models import ModelFailure
 
@@ -56,6 +58,8 @@ async def model_error(request, error):
 @app.exception_handler(Exception)
 async def unexpected_error(request, error):
     logging.getLogger("forma").error("request_failed", extra={"error_type": type(error).__name__})
+    route = request.scope.get("route")  # the pattern of the address, never the address itself
+    await alerts.report(getattr(route, "path", "unknown")[:80], type(error).__name__)
     return JSONResponse({"error": "The service could not complete this request. Your saved design is unchanged."}, status_code=500)
 
 
@@ -67,6 +71,8 @@ async def health():
 
 # Register last so the compatibility catch-all does not shadow health.
 app.include_router(studio_router)
+app.include_router(accounts_router)
+app.include_router(payments_router)
 app.include_router(router)
 
 _openapi = app.openapi

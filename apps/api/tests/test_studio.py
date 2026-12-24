@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,6 +43,9 @@ def test_a_used_feature_cannot_be_removed_and_order_is_kept():
         rules.apply(base, [{"op": "move_feature", "id": "e", "after": ""}])
 
 
+PRICE = {"input": 1, "cached": 0.1, "output": 10}
+
+
 class Studio:
     """Database, model and CAD stand-ins around the real job code."""
 
@@ -63,7 +67,7 @@ class Studio:
         return {"model_id": "test"}
 
     async def one(self, table, query, required=True):
-        return {"design_jobs": self.job, "designs": None}.get(table)
+        return {"design_jobs": self.job, "designs": None, "app_settings": {"settings": {"aiPrices": {"test": PRICE}}}}.get(table)
 
     async def rpc(self, name, data):
         if name == "save_design_job":
@@ -71,6 +75,8 @@ class Studio:
             self.saved.append(data["p_progress"])
         if name == "finish_design_job":
             self.finished = data
+        if name == "reserve_ai":
+            return {"id": 1, "tokens": data["p_tokens"]}
         return True
 
     async def turn(self, config, messages, tools, max_tokens):
@@ -147,7 +153,7 @@ def picture(monkeypatch, studio, size=28):
     row = {"stored_name": "x.png", "name": "sketch.png", "bytes": size, "summary": {"kind": "image", "width": 4, "height": 3}}
 
     async def one(table, query, required=True):
-        return {"design_jobs": studio.job, "design_files": row}.get(table)
+        return {"design_jobs": studio.job, "design_files": row, "app_settings": {"settings": {"aiPrices": {"test": PRICE}}}}.get(table)
 
     async def stored(path):
         assert path == "studio/p/uploads/x.png"
@@ -366,3 +372,31 @@ async def test_links_are_asked_for_in_one_call(monkeypatch):
     assert await service.links({"drawings.json": "a", "drawing-x.pdf": "b"}) == {
         "drawings.json": "https://s/a?token=1", "drawing-x.pdf": "https://s/b?token=1&download=drawing-x.pdf"}
     assert await service.links({}) == {} and len(calls) == 1
+
+
+async def test_a_machine_from_before_an_engine_update_is_not_used_again(monkeypatch):
+    """The old machine still answers after an update, but its engine refuses jobs made for the new one."""
+    project, design, created, staged = "0a3456e4-8c0e-416e-ba30-3c26a323a303", {"sandbox": None}, [], []
+
+    class Cloud:
+        async def create(self, name, lifetime=1800): created.append(name)
+        async def stage(self, name, files): staged.append((name, json.loads(files["identity.json"])["runtime"]))
+        async def execute(self, name, operation, timeout, path=""): return {"exitCode": 0}
+        async def read(self, name, filename): return b'{"status": "done"}'
+
+    async def one(table, params, **_): return dict(design)
+    async def update(table, values, **_): design.update(values)
+    monkeypatch.setattr(service.db, "one", one)
+    monkeypatch.setattr(service.db, "update", update)
+    monkeypatch.setattr(service, "executor", lambda: Cloud())
+
+    async def job(version):
+        monkeypatch.setattr(service, "settings", lambda: SimpleNamespace(runtime_version=version, executor="vercel"))
+        await service.run_cad({"id": "j", "project_id": project}, {"action": "evaluate"})
+
+    design["sandbox"] = "forma-studio-0a3456e48c0e416eba30-18d7011b"  # a name from before versions were in it
+    for version in ("forma-one", "forma-one", "forma-two"):
+        await job(version)
+    assert len(created) == 2 and design["sandbox"] == created[-1]
+    assert staged == [(created[0], "forma-one"), (created[0], "forma-one"), (created[1], "forma-two")]
+    assert all(len(name) < 64 for name in created)

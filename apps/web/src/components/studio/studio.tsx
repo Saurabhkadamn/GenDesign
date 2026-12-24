@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, ArrowDownToLine, ChevronUp, Eye, EyeOff, LoaderCircle, Redo2, Settings, Trash2, Undo2 } from 'lucide-react';
+import { Activity, ArrowDownToLine, ChevronUp, Eye, EyeOff, LoaderCircle, PencilRuler, Redo2, Settings, Trash2, Undo2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { BrandMark } from '../brand-mark';
 import { ThemeButton } from '../theme-button';
@@ -39,6 +39,7 @@ export function Studio({ projectId }: { projectId: string }) {
   const [exported, setExported] = useState<Job | null>(null);
   const [undone, setUndone] = useState<number[]>([]);
   const [used, setUsed] = useState<NonNullable<Job['result']>['usage']>();
+  const [byHand, setByHand] = useState(() => { try { return localStorage.getItem('by-hand') === 'yes'; } catch { return false; } });
   const [look, setLook] = useState<{ name: ViewName; turn: number }>({ name: 'iso', turn: 0 });
 
   const load = useCallback(async () => {
@@ -152,10 +153,17 @@ export function Studio({ projectId }: { projectId: string }) {
   const empty = !model.features.length;
   const go = (view: keyof typeof MAIN) => { setMain(view); setEditing(null); if (view !== 'model') setStudy(null); };
   const openTab = (key: keyof typeof TABS) => { setTab(key); if (key === 'study') setMain('model'); };  // its faces are chosen in the 3D view
+  const turnHand = (on: boolean) => {
+    setByHand(on);
+    setEditing(null);
+    try { localStorage.setItem('by-hand', on ? 'yes' : 'no'); } catch { /* the choice then lasts until the page closes */ }
+  };
+  const failing = report?.features.filter((f) => f.status === 'error') ?? [];
+  const side = byHand || Boolean(report?.instances.length) || failing.length > 0;
   const ask = () => { setTab('chat'); setEditing(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.st-chat textarea')?.focus()); };
 
   return (
-    <main className={`studio ${main === 'model' ? '' : 'wide'}`}>
+    <main className={`studio ${main === 'model' && !byHand ? 'open' : ''}`}>
       <header className="st-top">
         <Link className="brand" href="/" aria-label="Back to projects"><BrandMark /></Link>
         <strong title={state.project.name}>{state.project.name}</strong>
@@ -170,25 +178,31 @@ export function Studio({ projectId }: { projectId: string }) {
           <span>Clashes <Mark status={report.interference.status} /></span>
           {report.checks.length > 0 && <span>Rules <Mark status={report.checks.some((c) => c.status === 'failed') ? 'failed' : report.checks.some((c) => c.status === 'not_checked') ? 'not_checked' : 'passed'} /></span>}
         </button>}
+        <button className="export-btn st-hand" aria-pressed={byHand} title={byHand ? 'Hide the tools and design with the AI' : 'Show the tools, the feature tree, the sizes and the drawing settings'} onClick={() => turnHand(!byHand)}><PencilRuler size={15} />{byHand ? 'Close hand tools' : 'Edit by hand'}</button>
         <button className="export-btn" title="Strength, vibration, buckling and heat (FEA)" onClick={() => { setEditing(null); openTab('study'); }}><Activity size={15} />Simulate</button>
         <button className="export-btn" title="Open a file you have, or make STEP, STL, DXF and other files" onClick={() => { setEditing(null); setTab('files'); }}><ArrowDownToLine size={15} />Import / export</button>
         <Link className="subtle-btn" href="/?settings" aria-label="Settings" title="Settings and AI model"><Settings size={15} /></Link>
         <ThemeButton />
       </header>
       <nav className="st-main" role="tablist" aria-label="Views of the design">{(Object.keys(MAIN) as (keyof typeof MAIN)[]).map((key) => <button key={key} role="tab" aria-selected={main === key} onClick={() => go(key)}>{MAIN[key]}{key === 'drawings' && model.drawings.length > 0 && <small>{model.drawings.length}</small>}{key === 'calculations' && model.calculations.length > 0 && <small>{model.calculations.length}</small>}</button>)}</nav>
-      {main === 'model' && <CommandBar catalog={catalog} busy={busy} onAdd={add} />}
+      {main === 'model' && byHand && <CommandBar catalog={catalog} busy={busy} onAdd={add} />}
       {notice && <div className="st-notice" role="alert">{notice}<button className="subtle-btn" onClick={() => setNotice('')}>Close</button></div>}
 
       {main !== 'model' && (
         <section className="st-view st-page" aria-label={MAIN[main]}>
-          {main === 'drawings' && <SheetsView state={state} drafts={drafts} busy={busy} onDrafts={setDrafts} onDraw={(sheets) => { setDrafts(sheets); void run('drawings', { base: number, sheets }, 'draw'); }}
+          {main === 'drawings' && <SheetsView state={state} drafts={drafts} busy={busy} byHand={byHand} onDrafts={setDrafts} onDraw={(sheets) => { setDrafts(sheets); void run('drawings', { base: number, sheets }, 'draw'); }}
             onRemoveLast={(id) => { setDrafts(null); if (model.drawings.length) void edit(model.drawings.map((s) => ({ op: 'remove_drawing', id: s.id })), `Removed drawing ${model.drawings.find((s) => s.id === id)?.title ?? id}`); }} />}
           {main === 'parts' && <PartsListView state={state} busy={busy} onSend={(o, m) => void edit(o, m)} />}
           {main === 'calculations' && <CalculationsView state={state} busy={busy} onSend={(o, m) => void edit(o, m)} onAsk={ask} />}
         </section>
       )}
-      {main === 'model' && <aside className="st-left" aria-label="Design">
-        <section>
+      {main === 'model' && side && <aside className="st-left" aria-label="Design">
+        {!byHand && failing.length > 0 && <section>
+          <h2>{failing.length === 1 ? 'One step does not work' : `${failing.length} steps do not work`}</h2>
+          {failing.map((f) => <p key={f.id} className="st-alert">{f.name}: {f.message}</p>)}
+          <button className="export-btn" onClick={ask}>Ask the AI to fix it</button>
+        </section>}
+        {byHand && <section>
           <div className="st-row"><h2>Feature tree</h2><small className="st-muted">{model.features.length || ''}</small></div>
           <ol className="st-tree">
             {model.features.map((f, i) => {
@@ -205,8 +219,8 @@ export function Studio({ projectId }: { projectId: string }) {
             })}
           </ol>
           {empty && <p className="st-muted">The steps that build your design appear here.</p>}
-        </section>
-        <section>
+        </section>}
+        {byHand && <section>
           <div className="st-row"><h2>Parameters</h2><button className="subtle-btn" disabled={busy} onClick={() => { const name = window.prompt('Name of the new parameter, for example wall_thickness'); if (name) void edit([{ op: 'set_parameter', parameter: { name: name.trim(), value: 10 } }], `Added ${name}`); }}>Add</button></div>
           <table className="st-table"><tbody>
             {model.parameters.map((p) => (
@@ -216,21 +230,21 @@ export function Studio({ projectId }: { projectId: string }) {
                 <td>{typeof p.value === 'string' ? `= ${round(report?.parameters[p.name])}` : ''}</td></tr>
             ))}
           </tbody></table>
-        </section>
+        </section>}
         <section>
           <h2>Parts</h2>
           {report?.instances.map((item) => {
             const settings = model.bodies.find((b) => b.id === item.body);
             return (
-              <div key={item.id} className="st-part">
+              <div key={item.id} className="st-part" title={byHand ? undefined : settings?.material ? catalog.materials[settings.material]?.name : settings?.properties ? 'Own material values' : 'No material yet'}>
                 <div className="st-row"><span><i style={{ background: item.color }} />{item.name}</span><small>{round(report.bodies[item.body]?.massKg)} kg</small>
                   <button aria-label={hidden.includes(item.id) ? `Show ${item.name}` : `Hide ${item.name}`} onClick={() => setHidden((now) => (now.includes(item.id) ? now.filter((h) => h !== item.id) : [...now, item.id]))}>{hidden.includes(item.id) ? <EyeOff size={13} /> : <Eye size={13} />}</button></div>
-                <select aria-label={`Material of ${item.name}`} value={settings?.material ?? ''} disabled={busy} onChange={(e) => void edit([{ op: 'set_body', body: { id: item.body, material: e.target.value || null } }], `Changed material of ${item.name}`)}>
-                  <option value="">{settings?.properties ? 'Own values' : 'Choose a material'}</option>{Object.entries(catalog.materials).map(([key, m]) => <option key={key} value={key}>{m.name}</option>)}</select>
+                {byHand && <select aria-label={`Material of ${item.name}`} value={settings?.material ?? ''} disabled={busy} onChange={(e) => void edit([{ op: 'set_body', body: { id: item.body, material: e.target.value || null } }], `Changed material of ${item.name}`)}>
+                  <option value="">{settings?.properties ? 'Own values' : 'Choose a material'}</option>{Object.entries(catalog.materials).map(([key, m]) => <option key={key} value={key}>{m.name}</option>)}</select>}
               </div>
             );
           })}
-          {report && report.instances.length > 0 && <p className="st-muted">{catalog.materialNote}</p>}
+          {byHand && report && report.instances.length > 0 && <p className="st-muted">{catalog.materialNote}</p>}
         </section>
       </aside>}
 
@@ -240,7 +254,7 @@ export function Studio({ projectId }: { projectId: string }) {
         {empty && !shown && (
           <div className="st-start">
             <h2>Start a design</h2>
-            <p>Describe it in the chat, pick a command above, or open a file you already have.</p>
+            <p>{byHand ? 'Pick a command above, describe it in the chat, or open a file you already have.' : 'Tell the AI what you need in the chat, or open a file you already have.'}</p>
             <div className="st-actions"><button className="primary-btn" onClick={ask}>Describe it</button><button className="export-btn" onClick={() => { setEditing(null); setTab('files'); }}>Open a file</button></div>
           </div>
         )}
@@ -248,7 +262,8 @@ export function Studio({ projectId }: { projectId: string }) {
         {!empty && <div className="st-views" role="group" aria-label="View direction">{(Object.keys(VIEWS) as ViewName[]).map((name) => <button key={name} onClick={() => setLook({ name, turn: look.turn + 1 })}>{VIEWS[name].label}</button>)}</div>}
         {picks.length > 0 && !study && !shown && (
           <div className="st-picked">{picks.length === 1 ? picks[0].label : `${picks.length} selected`}
-            {picks.length === 1 && model.features.some((f) => f.id === picks[0].feature) && <button className="subtle-btn" onClick={() => setEditing({ isNew: false, feature: model.features.find((f) => f.id === picks[0].feature)! })}>Edit {model.features.find((f) => f.id === picks[0].feature)!.name || picks[0].feature}</button>}
+            {!byHand && <button className="subtle-btn" onClick={ask}>Tell the AI what to change here</button>}
+            {byHand && picks.length === 1 && model.features.some((f) => f.id === picks[0].feature) && <button className="subtle-btn" onClick={() => setEditing({ isNew: false, feature: model.features.find((f) => f.id === picks[0].feature)! })}>Edit {model.features.find((f) => f.id === picks[0].feature)!.name || picks[0].feature}</button>}
             <small>Shift + click selects more</small></div>
         )}
         {shown && (
@@ -267,7 +282,7 @@ export function Studio({ projectId }: { projectId: string }) {
             <div className="st-tabs" role="tablist">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((key) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => openTab(key)}>{TABS[key]}</button>)}</div>
             <div className="st-panel" role="tabpanel">
               {tab === 'chat' && <ChatPanel state={state} picks={picks} busy={busy} used={used} working={job?.kind === 'chat' ? job.progress || 'Thinking' : ''} onSend={(message) => { setState({ ...state, messages: [...state.messages, { id: -1, role: 'user', content: message }] }); void run('chat', { base: number, message, selection: picks.map(({ instance, body, target, feature, ref }) => ({ instance, body, target, feature, ref })) }, 'chat').then((ok) => { if (!ok) void load(); }); }} />}
-              {tab === 'checks' && <ChecksPanel model={model} report={report} busy={busy} onSend={edit} />}
+              {tab === 'checks' && <ChecksPanel model={model} report={report} busy={busy} byHand={byHand} onSend={edit} />}
               {tab === 'study' && <StudyPanel state={state} picks={picks} busy={busy} onSend={edit} onRun={(id) => void run('simulate', { base: number, study: id }, 'simulate')}
                 onView={(item) => void api<Job>(`${base}/jobs/${item.id}`).then((j) => { setMain('model'); setStudy(j); }, (e: Error) => setNotice(e.message))} />}
               {tab === 'files' && <FilesPanel state={state} catalog={catalog} exports={exported} busy={busy} onUpload={(f) => void upload(f)} onExport={(formats) => void run('exports', { base: number, formats }, 'export')}

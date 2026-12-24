@@ -54,6 +54,8 @@ def set_session(response: Response, session: dict):
                              (REFRESH, session["refresh_token"], 30 * 86400)]:
         response.set_cookie(name, value, httponly=True, secure=cfg.secure_cookies,
                             samesite="lax", max_age=age, path="/api")
+    # Not a secret: it only tells the first page to open the app and not the website (apps/web/src/lib/member.ts).
+    response.set_cookie("member", "1", secure=cfg.secure_cookies, samesite="lax", max_age=30 * 86400, path="/")
 
 
 def clear_session(response: Response):
@@ -71,7 +73,8 @@ def same_origin(request: Request):
         raise HTTPException(403, "Cross-origin request rejected.")
 
 
-async def require_profile(request: Request, response: Response, *, admin=False, allow_password=False):
+async def signed_in(request: Request, response: Response) -> tuple[dict, str]:
+    """The person behind the cookies, with or without a workspace. Renews an expired session."""
     token = request.cookies.get(ACCESS)
     try:
         if not token:
@@ -85,6 +88,11 @@ async def require_profile(request: Request, response: Response, *, admin=False, 
         set_session(response, session)
         token = session["access_token"]
         user = session["user"]
+    return user, token
+
+
+async def require_profile(request: Request, response: Response, *, admin=False, allow_password=False):
+    user, token = await signed_in(request, response)
     profile = await db.one("profiles", {"id": f"eq.{user['id']}"}, required=False)
     if not profile or not profile["active"]:
         raise HTTPException(403, "This account is not active. Contact your administrator.")

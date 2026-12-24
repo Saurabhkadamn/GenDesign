@@ -1,24 +1,11 @@
-'use client';
-import { useEffect, useState } from 'react';
-import type { Profile } from '@forma/core';
-import { Home } from '@/components/home';
-import { AuthForm } from '@/components/auth-form';
-import { api } from '@/lib/api';
+import { cookies } from 'next/headers';
+import { App } from '@/components/app';
+import { Landing } from '@/components/site/landing';
+import { MEMBER } from '@/lib/member';
+import { publicSite } from '@/lib/site';
 
-export default function Page() {
-  const [session, setSession] = useState<{ profile: Profile | null; configured: boolean }>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ profile: Profile | null; configured: boolean }>('session', { signal: controller.signal })
-      .then(setSession).catch((err: Error) => {
-        if (!controller.signal.aborted) setError(err.message);
-      });
-    return () => controller.abort();
-  }, []);
-  if (error) return <main className="auth-page"><div className="auth-card" role="alert"><h1>Connection interrupted.</h1><p>{error}</p><button className="primary-btn" onClick={() => window.location.reload()}>Try again</button></div></main>;
-  if (!session) return <main className="auth-page" aria-busy="true"><p role="status">Opening your workspace…</p></main>;
-  if (!session.configured) return <Home profile={null} configured={false} />;
-  if (!session.profile) return <AuthForm />;
-  return session.profile.must_change_password ? <AuthForm changePassword /> : <Home profile={session.profile} configured />;
+/** Visitors see the website. People who have signed in on this computer, or follow a link with a task, see the app. */
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const task = Object.keys(await searchParams).some((key) => ['signin', 'signup', 'invite', 'settings', 'project', 'paid'].includes(key));
+  return publicSite() && !task && !(await cookies()).has(MEMBER) ? <Landing /> : <App />;
 }
