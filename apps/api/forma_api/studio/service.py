@@ -28,6 +28,10 @@ class MachineLost(ExecutionFailure):
     """The build machine disappeared. Nothing was saved, so the same step can run again on a new one."""
 
 
+class NoMachines(ExecutionFailure):
+    """The cloud account may not start machines now. Trying again does not help until its owner acts or a new month begins."""
+
+
 class Unfinished(ExecutionFailure):
     """The time of one step was not enough. The finished part of the work is saved, and the next step continues from it."""
 
@@ -125,6 +129,9 @@ async def run_cad(job, request, files=()):
         except ExecutionFailure:
             raise
         except Exception as exc:
+            if getattr(exc, "status_code", None) == 402:
+                raise NoMachines("New designs cannot be built at the moment, because the service has used all its computer time. "
+                                 "Nothing is wrong with your design. Try again later.") from exc
             reason = exc
         log.warning("studio_machine_lost", extra={"job": job["id"], "reason": type(reason).__name__})
         await db.update("designs", {"sandbox": None}, project_id=project_id)
@@ -327,6 +334,10 @@ async def advance(job_id, worker):
             await alerts.report(f"design job: {job['kind']}", type(exc.__cause__).__name__)
             outcome = stopped(job, f"The build computer stopped {TRIES} times during this step. The design may need too much memory, "
                                    "or the build service has a problem.")
+    except NoMachines as exc:
+        job["state"] = before
+        await alerts.report("CAD computers: the time of the cloud plan is used up", type(exc).__name__)
+        outcome = stopped(job, str(exc))
     except Unfinished as exc:
         if exc.done > before.get("built", 0):
             outcome = {"state": {**before, "built": exc.done}, "progress": f"Building the design: {exc.done} of {exc.total} steps are ready"}

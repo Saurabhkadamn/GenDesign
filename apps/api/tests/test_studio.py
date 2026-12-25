@@ -649,6 +649,31 @@ async def test_a_design_that_stops_every_machine_ends_with_a_clear_message(monke
     assert "stopped 3 times" in studio.finished["p_result"]["message"] and "not changed" in studio.finished["p_result"]["message"]
 
 
+@pytest.mark.parametrize("kind", ["evaluate", "chat"])
+async def test_used_up_cloud_time_is_said_at_once_and_reported(monkeypatch, kind):
+    """The cloud answers 402 when the plan has no time left. Another try cannot help."""
+    studio = Studio(monkeypatch, [[EDIT], [("finish", {"message": "Made a box"})]], [])
+    if kind == "evaluate":
+        studio.job.update(kind="evaluate", request={"operations": [add(BOX)]})
+    machines, told = Machines(monkeypatch), []
+    real_jobs(monkeypatch, studio, machines)
+
+    async def create(name, lifetime=1800):
+        machines.created.append(name)
+        raise type("SandboxApiError", (Exception,), {"status_code": 402})("HTTP 402: usage limit exceeded")
+
+    async def note(place, kind): told.append(place)
+    monkeypatch.setattr(machines, "create", create)
+    monkeypatch.setattr(service.alerts, "report", note)
+    for _ in range(4):
+        if await service.advance("j", "w") == "done":
+            break
+    said = studio.finished["p_result"]["message"]
+    assert studio.finished["p_status"] == "failed" and len(machines.created) == 1
+    assert "used all its computer time" in said and "not changed" in said and "stopped" not in said
+    assert len(told) == 1 and "cloud plan" in told[0]
+
+
 async def test_a_machine_near_the_end_of_its_life_is_replaced_before_it_dies(monkeypatch):
     studio = Studio(monkeypatch, [], [])
     real_jobs(monkeypatch, studio, machines := Machines(monkeypatch))

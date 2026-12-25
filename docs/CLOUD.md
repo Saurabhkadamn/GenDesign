@@ -53,6 +53,9 @@ LangSmith records graph transitions, sanitized prompts, model and tool metadata,
   A paid product needs Pro, which [allows longer functions](https://vercel.com/docs/functions/limitations).
 - One Studio step (one model answer or one rebuild) must fit in that time. Large simulations may not. Run those on your own server
   with [deploy/onprem](../deploy/onprem/README.md), where `FORMA_CAD_SECONDS` sets the limit (up to two hours).
+- CAD machines have [their own monthly limit](https://vercel.com/docs/sandbox/pricing). On the free plan it is 5 hours of processor time and 420 GB-hours of
+  memory. When it is used up, Vercel answers 402 and no design can be built until the date that it names. Building a CAD image counts too.
+  This happened on 25 December 2026. Designs can still be opened, and Settings lists the error.
 - If a server stops during a Studio job, the job is closed, the last working version is kept, and the project is free again.
 - After any change in `runtimes/`, build a new CAD snapshot and set `CAD_RUNTIME_SNAPSHOT_ID` and `CAD_RUNTIME_VERSION` together, then redeploy.
   Production uses `snap_5e33e5c1a9861fb7c858180ace6f` / `forma-31beaf2d855cdb27` (25 December 2026, 216 tests, no expiry).
