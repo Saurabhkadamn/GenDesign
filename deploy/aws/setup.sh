@@ -11,13 +11,14 @@ cd "$here/../onprem"
 bash "$here/docker.sh"
 
 if [ ! -s .env ]; then
-  echo "Five values are needed. For a database you already use, copy them from where Shapevio runs now, so that saved AI keys"
-  echo "keep working. For a new one they are in Supabase, under Project settings, API keys and Database."
+  echo "For a database you already use, copy the values from where Shapevio runs now, so that saved AI keys keep working."
+  echo "For a new one they are in Supabase, under Project settings, API keys and Database."
   read -rp "Project address (https://....supabase.co): " url
   read -rp "Publishable key: " public_key
   read -rsp "Secret key (it stays invisible): " secret_key; echo
-  read -rsp "Database address, postgresql://... of the pooler (it stays invisible): " database; echo
-  read -rsp "Database password, or Enter when it is already in the address: " password; echo
+  read -rsp "Database address, postgresql://... Press Enter if the database already has all its tables: " database; echo
+  password=
+  if [ -n "$database" ]; then read -rsp "Database password, or Enter when it is already in the address: " password; echo; fi
   read -rsp "MODEL_ENCRYPTION_KEY of the old installation, or Enter for a new database: " old_key; echo
   # A private address for this server, read from AWS. With your own domain, change SITE_ADDRESS in .env later.
   token=$(curl -sf -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)

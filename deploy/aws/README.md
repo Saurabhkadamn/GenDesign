@@ -22,15 +22,11 @@ The AWS free plan never sends a bill, but AWS closes the account when the credit
 
 ## 1. Have the Supabase values ready
 
-setup.sh asks for five values: the project address, the publishable key, the secret key, the database address of the pooler with its
-password, and the old `MODEL_ENCRYPTION_KEY`.
-
-- **Same database as before:** copy them from the settings of the old installation (Vercel, Settings, Environment Variables). The
-  installer reads the list of finished database steps that Supabase keeps, and adds only what is missing. Projects, files, people and
-  saved AI keys stay.
-  Vercel hides a value of the type *Secret*. If that is the database address, take it from Supabase (Connect, Session pooler) with
-  the database password. A forgotten password can only be reset there, and then the old installation needs the new one too.
-- **New database:** take the first four from Supabase, and press Enter for the last one. All tables are made by themselves.
+- **Same database as before:** copy four values from the settings of the old installation (Vercel, Settings, Environment Variables):
+  the project address, the publishable key, the secret key and `MODEL_ENCRYPTION_KEY`. Press Enter when setup.sh asks for the database
+  address: only new tables and the older chat engine need it. Projects, files, people and saved AI keys stay.
+- **New database:** take the address, both keys and the database address of the pooler from Supabase, and press Enter for the
+  `MODEL_ENCRYPTION_KEY`. All tables are made by themselves.
 
 In Supabase, under Authentication, URL configuration, add the address of the new site. The tests of build.sh never use this
 database: they make a temporary one on the server and delete it.

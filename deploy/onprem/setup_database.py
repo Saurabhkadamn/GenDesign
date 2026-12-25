@@ -35,6 +35,9 @@ def migrate(folder):
 
 
 if __name__ == "__main__":
+    if not os.getenv("SUPABASE_DATABASE_URL", "").strip():
+        newest = max(path.name for path in Path(__file__).with_name("migrations").glob("*.sql"))
+        raise SystemExit(print(f"No database address is set, so the tables stay as they are. This version needs all steps up to {newest}."))
     migrate(Path(__file__).with_name("migrations"))
     asyncio.run(setup_and_harden())
     print("The database is ready.")

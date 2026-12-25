@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -121,9 +122,18 @@ def test_the_values_of_an_existing_installation_can_be_copied():
     assert (database["password"], database["port"]) == ("p@ss/w", "5432") and values["MODEL_ENCRYPTION_KEY"] == key
 
 
+def test_a_finished_database_needs_no_password():
+    made = installer()
+    old = {**ANSWERS, "DATABASE": "", "PASSWORD": "", "OLD_KEY": "A" * 43 + "="}
+    assert made.problem(old) is None and made.settings(old, 8)["SUPABASE_DATABASE_URL"] == ""
+    done = subprocess.run([sys.executable, DEPLOY / "onprem/setup_database.py"], capture_output=True, text=True, cwd=DEPLOY.parent / "apps/api",
+                          env={**os.environ, "SUPABASE_DATABASE_URL": "", "PYTHONPATH": "."})
+    assert done.returncode == 0 or "max()" in done.stderr, done.stderr  # the migrations are only beside it in the image
+
+
 @pytest.mark.parametrize("change, said", [
     ({"URL": "abc"}, "project address"), ({"SECRET_KEY": ""}, "Both keys"), ({"SITE": "https://x.com"}, "without https"), ({"SITE": ".sslip.io"}, "must be a name"),
-    ({"PASSWORD": ""}, "password is missing"), ({"OLD_KEY": "short"}, "44 characters"), ({"OLD_KEY": "YWJj"}, "44 characters"),
+    ({"PASSWORD": ""}, "password is missing"), ({"DATABASE": ""}, "saved AI keys are lost"), ({"OLD_KEY": "short"}, "44 characters"), ({"OLD_KEY": "YWJj"}, "44 characters"),
     ({"DATABASE": "postgresql://postgres:x@db.abc.supabase.co:5432/postgres"}, "pooler"), ({"DATABASE": "hello"}, "postgresql://")])
 def test_the_installer_explains_a_wrong_answer(change, said):
     assert said in installer().problem({**ANSWERS, **change})

@@ -14,13 +14,8 @@ def problem(answers):
         return "Both keys are needed."
     if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}", answers["SITE"]):
         return "The address of the site must be a name such as cad.example.com, without https://"
-    database = urlsplit(answers["DATABASE"].replace("[YOUR-PASSWORD]", "x"))
-    if database.scheme not in ("postgres", "postgresql") or not database.hostname or not database.username:
-        return "The database address must start with postgresql://"
-    if not (database.hostname.endswith(".pooler.supabase.com") and database.port in (5432, 6543)):
-        return "Choose the address of the pooler. It ends with .pooler.supabase.com:5432/postgres"
-    if not answers["PASSWORD"] and (not database.password or "[YOUR-PASSWORD]" in answers["DATABASE"]):
-        return "The database password is missing."
+    if wrong := wrong_database(answers) if answers["DATABASE"] else None:
+        return wrong
     if answers["OLD_KEY"]:
         try:
             right = len(base64.b64decode(answers["OLD_KEY"], validate=True)) == 32
@@ -28,17 +23,35 @@ def problem(answers):
             right = False
         if not right:
             return "The MODEL_ENCRYPTION_KEY is not complete. It has 44 characters."
+    elif not answers["DATABASE"]:
+        return "A database that already has its tables also has a MODEL_ENCRYPTION_KEY. Without it the saved AI keys are lost."
     return None
 
 
-def settings(answers, memory_gb):
+def wrong_database(answers):
+    database = urlsplit(answers["DATABASE"].replace("[YOUR-PASSWORD]", "x"))
+    if database.scheme not in ("postgres", "postgresql") or not database.hostname or not database.username:
+        return "The database address must start with postgresql://"
+    if not (database.hostname.endswith(".pooler.supabase.com") and database.port in (5432, 6543)):
+        return "Choose the address of the pooler. It ends with .pooler.supabase.com:5432/postgres"
+    if not answers["PASSWORD"] and (not database.password or "[YOUR-PASSWORD]" in answers["DATABASE"]):
+        return "The database password is missing."
+    return None
+
+
+def database_address(answers):
+    if not answers["DATABASE"]:
+        return ""
     at = urlsplit(answers["DATABASE"].replace("[YOUR-PASSWORD]", "x"))
     password = quote(answers["PASSWORD"] or unquote(at.password), safe="")
     # Port 5432 is the session pooler. The other port of the same address cannot keep the steps of running chats.
-    database = f"postgresql://{at.username}:{password}@{at.hostname}:5432{at.path or '/postgres'}"
+    return f"postgresql://{at.username}:{password}@{at.hostname}:5432{at.path or '/postgres'}"
+
+
+def settings(answers, memory_gb):
     return {
         "SUPABASE_URL": answers["URL"], "SUPABASE_PUBLISHABLE_KEY": answers["PUBLIC_KEY"], "SUPABASE_SECRET_KEY": answers["SECRET_KEY"],
-        "SUPABASE_DATABASE_URL": database, "FORMA_DATABASE_TLS": "require",
+        "SUPABASE_DATABASE_URL": database_address(answers), "FORMA_DATABASE_TLS": "require",
         "SUPABASE_ON_THIS_SERVER": "false", "SUPABASE_NETWORK": "forma_outside",
         "COMPOSE_PROFILES": "https", "SITE_ADDRESS": answers["SITE"],
         "FORMA_ENVIRONMENT": "aws", "FORMA_ALLOWED_ORIGINS": f"https://{answers['SITE']}", "FORMA_SECURE_COOKIES": "true",
