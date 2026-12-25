@@ -6,7 +6,7 @@ import os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException, Request, Response
 
-from . import db
+from . import activity, db
 from .config import settings
 
 ACCESS = "forma_access"
@@ -101,4 +101,5 @@ async def require_profile(request: Request, response: Response, *, admin=False, 
     if admin and profile["role"] != "admin":
         raise HTTPException(403, "Administrator access required.")
     request.state.access_token = token
+    activity.seen()
     return profile

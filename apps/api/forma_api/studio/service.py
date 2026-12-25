@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from .. import alerts, db
+from .. import activity, alerts, db
 from ..config import settings
 from ..execution import ExecutionFailure, SandboxExpired, executor
 from . import model as rules, versions
@@ -295,9 +295,10 @@ async def launch(job_id):
 async def drive(job_id, worker=None):
     """In-process scheduler for private servers. Hosted runs use Vercel Workflow."""
     worker = worker or uuid4().hex
-    while (now := await advance(job_id, worker)) != "done":
-        if now.startswith("wait:"):
-            await asyncio.sleep(int(now[5:]))
+    async with activity.busy():
+        while (now := await advance(job_id, worker)) != "done":
+            if now.startswith("wait:"):
+                await asyncio.sleep(int(now[5:]))
 
 
 async def resume_after_restart():

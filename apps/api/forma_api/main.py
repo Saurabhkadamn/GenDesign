@@ -20,8 +20,9 @@ from .models import ModelFailure
 @asynccontextmanager
 async def lifespan(app):
     if settings().executor == "local" and settings().configured:
-        from .services.local_scheduler import resume_after_restart
+        from .services.local_scheduler import every_day, resume_after_restart, spawn
         await resume_after_restart()
+        spawn(every_day())
     yield
     await db.close_client()
 

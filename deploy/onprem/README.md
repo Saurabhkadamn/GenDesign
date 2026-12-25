@@ -2,9 +2,10 @@
 
 Designs, files, simulations and AI requests stay on your network. Nothing is sent to the makers of Shapevio.
 
-> **Status:** the programs in this package are tested one by one, and the whole flow is tested on Windows without
-> containers (`npm run local`, then `node scripts/local/smoke.mjs`). **The container files here have not been built or
-> run yet.** Do that on a test server before you give this to a customer.
+> **Status:** the whole flow is tested on Windows without containers. GitHub builds these containers and runs the same tests in them
+> with a real Supabase (`scripts/release/test_server_package.sh`). Images are published only when all of them pass.
+
+Database in Supabase online, on a server at AWS? See [../aws](../aws/README.md).
 
 ## What runs
 
@@ -25,10 +26,11 @@ access during the build only.
 
 1. Install self-hosted Supabase with its official Docker guide, and replace every default password and key it lists.
 2. `cp .env.example .env` and fill it in. `SUPABASE_PUBLIC_URL` is the address browsers use for file downloads.
-3. `docker compose build`
+3. `docker compose pull` (or `docker compose build` to make the images yourself)
 4. `docker compose up -d`
 5. `docker compose exec api python create_admin.py`
-6. Put your company's HTTPS proxy in front of `127.0.0.1:3000` and of the Supabase storage address.
+6. Put your company's HTTPS proxy in front of `127.0.0.1:3000` and of the Supabase storage address. Without one, set
+   `COMPOSE_PROFILES=https` and `SITE_ADDRESS` in `.env`; the package then handles HTTPS for the site itself.
 
 No internet on the server? Build elsewhere, then move the images with `docker save` and `docker load`.
 
@@ -46,9 +48,10 @@ Small models make more mistakes. Shapevio never saves a design that does not reb
 
 ## Operate
 
-- **Update:** get the new version, then `docker compose build && docker compose up -d`. Database changes run by themselves.
+- **Update:** get the new version, then `docker compose pull && docker compose up -d`. Database changes run by themselves.
 - **Back up:** the Supabase database, its storage folder, and `MODEL_ENCRYPTION_KEY`. The `work` and `cad` volumes hold only
   temporary data.
 - **Restart:** a job that was running continues from its last saved step.
+- **Daily tasks:** a copy of the database and the payments check run by themselves once a day.
 - **One API container only.** Background jobs run inside it.
 - **Logs:** `docker compose logs -f api cad-worker`

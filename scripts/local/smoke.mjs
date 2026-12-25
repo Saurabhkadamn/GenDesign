@@ -13,8 +13,13 @@ import { VERSION_SCRIPTS, versions } from './smoke-versions.mjs';
 const API = process.env.FORMA_API_ORIGIN ?? 'http://127.0.0.1:8000';
 const ORIGIN = process.env.FORMA_ORIGIN ?? 'http://127.0.0.1:3000';
 const account = JSON.parse(
-  readFileSync(path.resolve(import.meta.dirname, '../../.forma-local/account.json')),
+  readFileSync(
+    process.env.FORMA_ACCOUNT ??
+      path.resolve(import.meta.dirname, '../../.forma-local/account.json'),
+  ),
 );
+// Shapevio in containers reaches the stand-in model by another name than this computer does.
+const MODEL_HOST = process.env.FORMA_MODEL_HOST ?? '127.0.0.1';
 
 const at = (x, y, z) => [x, y, z];
 const corners = [
@@ -399,8 +404,10 @@ function startModel() {
     );
   });
   return new Promise((done) =>
-    server.listen(Number(process.env.MODEL_PORT ?? 54330), '127.0.0.1', () =>
-      done({ server, seen }),
+    server.listen(
+      Number(process.env.MODEL_PORT ?? 54330),
+      process.env.FORMA_MODEL_HOST ? '0.0.0.0' : '127.0.0.1',
+      () => done({ server, seen }),
     ),
   );
 }
@@ -444,7 +451,7 @@ work: try {
     await call('admin/models', {
       role: 'coordinator',
       provider: 'openai_compatible',
-      baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+      baseUrl: `http://${MODEL_HOST}:${server.address().port}/v1`,
       modelId: 'scripted/stand-in',
       apiKeys: [],
       maxTokens: 16000,

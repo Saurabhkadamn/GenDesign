@@ -1,4 +1,5 @@
 FROM python:3.12-slim-bookworm
+LABEL org.opencontainers.image.source=https://github.com/Saurabhkadamn/GenDesign
 RUN pip install --no-cache-dir uv==0.9.18 && useradd --uid 10001 --create-home forma \
     && install -d -o 10001 -g 10001 -m 700 /work \
     && install -d -o 10001 -g 10001 -m 755 /work/boxes /work/workers

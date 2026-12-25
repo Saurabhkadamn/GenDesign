@@ -245,7 +245,7 @@ async def test_one_failed_daily_task_does_not_stop_the_others(monkeypatch, clien
 
     async def report(place, kind):
         told.append((place, kind))
-    monkeypatch.setattr(api, "reconcile_research_dispatch", bad)
+    monkeypatch.setattr(api, "research_dispatch", bad)
     monkeypatch.setattr(payments, "sync_all", good)
     monkeypatch.setattr(backup, "make", good)
     monkeypatch.setattr(alerts, "report", report)

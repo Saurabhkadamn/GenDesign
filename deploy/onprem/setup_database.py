@@ -16,6 +16,13 @@ def migrate(folder):
         connection.execute("revoke all on public.forma_migrations from public, anon, authenticated")
         connection.commit()
         done = {row[0] for row in connection.execute("select name from public.forma_migrations")}
+        if not done and connection.execute("select to_regclass('supabase_migrations.schema_migrations')").fetchone()[0]:
+            # This database was made by the Supabase tools, which keep their own list. Take it over, or every step would run twice.
+            made = {str(row[0]) for row in connection.execute("select version from supabase_migrations.schema_migrations")}
+            done = {path.name for path in folder.glob("*.sql") if path.name.split("_")[0] in made}
+            for name in sorted(done):
+                connection.execute("insert into public.forma_migrations(name) values(%s)", (name,))
+            connection.commit()
         for path in sorted(folder.glob("*.sql")):
             if path.name in done:
                 continue

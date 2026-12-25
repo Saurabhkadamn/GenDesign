@@ -10,6 +10,7 @@
 | `local/try-model.mjs --set=hard` | The same with five hard published problems from five industries (`fixtures/hard-tests.json`), each with one hard change |
 | `local/hard_checks.py` | Judges those designs with its own formulas, never with the numbers of the app |
 | `release/qualify_runtime_snapshot.py` | Builds and tests the hosted CAD engine image (`npm run runtime:snapshot`) |
+| `release/test_server_package.sh` | Tests the containers for your own server from start to end. GitHub runs it (`.github/workflows/server-package.yml`) |
 | `release/select_production_model.py` | Tests and activates an AI model on a deployment |
 | `release/verify_application_release.py`, `verify_drawing_release.py` | Check a hosted release from start to end |
 | `release/assembly_release_acceptance.py`, `verify_downloaded_assembly.py` | Build and independently check a 60-part assembly |

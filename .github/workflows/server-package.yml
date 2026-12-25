@@ -1,0 +1,56 @@
+# Builds the container images of Shapevio, tests them as a customer would run them, and publishes them only if every test passes.
+name: Server package
+on:
+  push:
+    branches: [main, "server-package/**"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+concurrency: { group: "server-package-${{ github.ref }}", cancel-in-progress: true }
+permissions: { contents: read }
+defaults: { run: { shell: bash } } # stops when any part of a pipe fails
+env:
+  IMAGES: ghcr.io/saurabhkadamn
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: docker/setup-buildx-action@v4
+      - run: npm ci
+      - name: Build the API
+        uses: docker/build-push-action@v7
+        with: { context: ., file: deploy/onprem/api.Dockerfile, load: true, tags: "${{ env.IMAGES }}/shapevio-api:test", cache-from: "type=gha,scope=api", cache-to: "type=gha,scope=api,mode=max" }
+      - name: Build the website
+        uses: docker/build-push-action@v7
+        with: { context: ., file: deploy/onprem/web.Dockerfile, load: true, tags: "${{ env.IMAGES }}/shapevio-web:test", cache-from: "type=gha,scope=web", cache-to: "type=gha,scope=web,mode=max" }
+      - name: Build the geometry engine
+        uses: docker/build-push-action@v7
+        with: { context: ., file: deploy/onprem/cad.Dockerfile, target: worker, load: true, tags: "${{ env.IMAGES }}/shapevio-cad:test", cache-from: "type=gha,scope=cad", cache-to: "type=gha,scope=cad,mode=max" }
+      - name: Build the geometry engine with its tests
+        uses: docker/build-push-action@v7
+        with: { context: ., file: deploy/onprem/cad.Dockerfile, target: test, load: true, tags: "shapevio-cad-tests:test", cache-from: "type=gha,scope=cad" }
+      - name: Test the geometry engine
+        run: |
+          docker run --rm --network none shapevio-cad-tests:test | tee engine.txt
+          tail -n 1 engine.txt | grep -q passed
+          if tail -n 1 engine.txt | grep -Eq 'failed|skipped|error'; then exit 1; fi
+      - name: Test the whole package
+        env: { SHAPEVIO_VERSION: test }
+        run: bash scripts/release/test_server_package.sh
+      - uses: docker/login-action@v4
+        if: github.ref == 'refs/heads/main'
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - name: Publish the tested images
+        if: github.ref == 'refs/heads/main'
+        run: |
+          for part in api web cad; do
+            for tag in "${GITHUB_SHA::12}" latest; do
+              docker tag "$IMAGES/shapevio-$part:test" "$IMAGES/shapevio-$part:$tag"
+              docker push -q "$IMAGES/shapevio-$part:$tag"
+            done
+          done

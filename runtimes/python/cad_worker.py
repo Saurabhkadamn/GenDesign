@@ -159,6 +159,11 @@ def clear_old_cache(folder, days=14):
                 shutil.rmtree(scope, ignore_errors=True)
 
 
+# Inside this container only. The version file stays in the shared folder when the server restarts, so an
+# API that starts first still reads the right version. After an update only this file tells that the new one is written.
+READY = Path("/run/cad-ready")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=os.environ.get("FORMA_WORK_DIR"))
@@ -179,11 +184,15 @@ def main():
             last[0] = time.monotonic()
     if args.single:
         recover(args.root)
-    if not args.no_isolation:  # the API puts this identity in every request; the supervisor checks it
+    if not args.no_isolation:
+        READY.unlink(missing_ok=True)
+        # the API puts this identity in every request; the supervisor checks it
         ready = subprocess.run([sys.executable, "-I", str(HERE / "control.py"), "prepare"], check=True, capture_output=True, timeout=120)
-        version = args.root / "runtime-version"
+        version = args.root / "runtime-version.new"
         version.write_text(json.loads(ready.stdout)["runtimeVersion"], encoding="utf-8")
         version.chmod(0o644)
+        version.replace(args.root / "runtime-version")
+        READY.touch()
     clear_old_cache(args.root / "cache" if args.no_isolation else Path("/job/cache"))
     print("CAD worker ready", flush=True)
     try:

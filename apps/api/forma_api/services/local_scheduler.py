@@ -4,6 +4,7 @@ Runs are driven by tasks inside the API process. The database stays the
 authority, so run exactly one API process per environment in this mode.
 """
 import asyncio
+from datetime import datetime, timezone
 import logging
 from uuid import uuid4
 
@@ -18,6 +19,19 @@ def spawn(work):
     task = asyncio.get_running_loop().create_task(work)
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+
+
+async def every_day():
+    """Vercel has a timer for the daily tasks. Here the API looks once an hour, because the server may be off at night."""
+    from .. import backup
+    from ..api import daily_tasks
+    while True:
+        try:
+            if f"{datetime.now(timezone.utc):%Y-%m-%d}.json.gz" not in await backup.names():
+                await daily_tasks()
+        except Exception as exc:
+            log.warning("daily_tasks_not_done", extra={"reason": type(exc).__name__})
+        await asyncio.sleep(3600)
 
 
 async def pause(run_id, worker, detail):

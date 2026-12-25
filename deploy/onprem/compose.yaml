@@ -1,17 +1,23 @@
-# Shapevio on your own server. Read README.md in this folder first.
+# Shapevio on your own server. Read README.md in this folder first (for AWS: ../aws/README.md).
 name: forma
+
+x-logs: &logs # without a limit, logs fill the disk in the end
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
 services:
   database-setup:
+    <<: *logs
     build: { context: ../.., dockerfile: deploy/onprem/api.Dockerfile }
-    image: forma-api
+    image: ${SHAPEVIO_IMAGES:-ghcr.io/saurabhkadamn}/shapevio-api:${SHAPEVIO_VERSION:-latest}
     env_file: .env
     command: ["python", "setup_database.py"]
     networks: [supabase]
     restart: "no"
 
   cad-worker:
-    build: { context: ../.., dockerfile: deploy/onprem/cad.Dockerfile }
-    image: forma-cad
+    <<: *logs
+    build: { context: ../.., dockerfile: deploy/onprem/cad.Dockerfile, target: worker }
+    image: ${SHAPEVIO_IMAGES:-ghcr.io/saurabhkadamn}/shapevio-cad:${SHAPEVIO_VERSION:-latest}
     network_mode: none # generated CAD code can never reach your network
     volumes: ["work:/work", "cad:/job"]
     cap_drop: [ALL]
@@ -20,35 +26,65 @@ services:
     environment: { FORMA_CAD_SECONDS: "${FORMA_CAD_SECONDS:-240}" }
     mem_limit: ${CAD_MEMORY:-8g}
     pids_limit: 256
-    healthcheck: { test: ["CMD", "test", "-s", "/work/runtime-version"], interval: 5s, retries: 24 }
+    healthcheck: { test: ["CMD", "test", "-e", "/run/cad-ready"], interval: 5s, retries: 24 }
     restart: unless-stopped
 
   api:
-    image: forma-api
+    <<: *logs
+    image: ${SHAPEVIO_IMAGES:-ghcr.io/saurabhkadamn}/shapevio-api:${SHAPEVIO_VERSION:-latest}
     env_file: .env
     environment: { FORMA_EXECUTOR: local, FORMA_WORK_DIR: /work, LANGSMITH_TRACING: "false" }
     depends_on:
       database-setup: { condition: service_completed_successfully }
-      cad-worker: { condition: service_healthy }
+      cad-worker: { condition: service_healthy, restart: true } # it reads the version of the engine once
     volumes: ["work:/work"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [supabase, inside]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 5s
+      start_period: 60s
+      retries: 6
     restart: unless-stopped
 
   web:
+    <<: *logs
     build: { context: ../.., dockerfile: deploy/onprem/web.Dockerfile }
-    image: forma-web
-    depends_on: [api]
+    image: ${SHAPEVIO_IMAGES:-ghcr.io/saurabhkadamn}/shapevio-web:${SHAPEVIO_VERSION:-latest}
+    depends_on:
+      api: { condition: service_healthy }
+    environment: # only these: the web container never gets a password or key
+      FORMA_PUBLIC_SITE: ${FORMA_PUBLIC_SITE:-false}
+      FORMA_LEGAL_NAME: ${FORMA_LEGAL_NAME:-}
+      FORMA_LEGAL_PLACE: ${FORMA_LEGAL_PLACE:-}
+      FORMA_SUPPORT_EMAIL: ${FORMA_SUPPORT_EMAIL:-}
     ports: ["127.0.0.1:3000:3000"] # your HTTPS proxy sits in front of this
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [inside]
     restart: unless-stopped
 
+  # Only with COMPOSE_PROFILES=https in .env: gets and renews the certificate for SITE_ADDRESS by itself.
+  https:
+    <<: *logs
+    profiles: [https]
+    image: caddy:2
+    depends_on:
+      web: { condition: service_started }
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:-localhost}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+    ports: ["80:80", "443:443"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [inside]
+    restart: unless-stopped
+
 networks:
   inside:
-  supabase: { external: true, name: "${SUPABASE_NETWORK:-supabase_default}" }
+  # Supabase on this server: its Docker network. Supabase online: set SUPABASE_ON_THIS_SERVER=false.
+  supabase: { external: "${SUPABASE_ON_THIS_SERVER:-true}", name: "${SUPABASE_NETWORK:-supabase_default}" }
 volumes:
   work:
   cad:
+  certificates:

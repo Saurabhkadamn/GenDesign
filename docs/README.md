@@ -11,6 +11,7 @@
 | [OPERATIONS.md](OPERATIONS.md)                                 | Running the hosted version day to day                                     |
 | [CLOUD_VERIFICATION.md](CLOUD_VERIFICATION.md)                 | Public overview of the live demo                                          |
 | [../deploy/onprem](../deploy/onprem/README.md)                 | Running Shapevio on your own server                                       |
+| [../deploy/aws](../deploy/aws/README.md)                       | Running Shapevio on AWS, with the database in Supabase online             |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md)                       | Code standards                                                            |
 
 Folders:

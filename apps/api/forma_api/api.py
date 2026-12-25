@@ -30,10 +30,14 @@ def scheduled(request: Request):
 @router.get('/maintenance/daily')
 async def daily(request: Request):
     """Everything that runs once a day. One failed task never stops the others."""
-    from . import alerts, backup, payments
     scheduled(request)
+    return await daily_tasks()
+
+
+async def daily_tasks():
+    from . import alerts, backup, payments
     done = {}
-    for name, task in (('research', lambda: reconcile_research_dispatch(request)), ('payments', payments.sync_all), ('backup', backup.make)):
+    for name, task in (('research', research_dispatch), ('payments', payments.sync_all), ('backup', backup.make)):
         try:
             done[name] = await task()
         except Exception as exc:
@@ -58,6 +62,10 @@ async def health(request: Request, response: Response):
 @router.get('/maintenance/research-dispatch')
 async def reconcile_research_dispatch(request: Request):
     scheduled(request)
+    return await research_dispatch()
+
+
+async def research_dispatch():
     if os.getenv('FORMA_RESEARCH_RECONCILIATION','false').lower()!='true':
         return {'enabled':False}
     from .services.dispatch import reconcile_prepared_dispatches
