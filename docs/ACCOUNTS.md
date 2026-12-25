@@ -51,6 +51,8 @@ This was checked with a stand-in for Polar on one computer, not yet with a real 
 
 ## How the AI limit works
 
+There are two limits: the AI money of the plan for a month, and the money for one request in the chat (Settings, Customers).
+
 Before each AI call the database reserves the highest cost that this call can have. If the plan has less money left, the answer
 is made shorter or the call is not sent. After the call, the real cost replaces the reserved one. Two chats at the same time can
 therefore not pass the limit together. When the limit is reached, the last working version is saved and editing by hand continues.

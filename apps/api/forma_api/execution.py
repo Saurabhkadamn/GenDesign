@@ -1,11 +1,15 @@
 """CAD execution contracts, hosted or on private servers. Generated code never runs in the API."""
 import ast
+import asyncio
 import hashlib
 import io
 import json
+import logging
 import os
 import re
+import secrets
 import tarfile
+import time
 from contextlib import asynccontextmanager
 from typing import Protocol
 
@@ -79,15 +83,16 @@ def validate_files(files):
 
 
 def filename(value):
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj)", value):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj|zip)", value):
         raise ExecutionFailure("Invalid artifact filename")
     return value
 
 
-def validate_command(operation, timeout, request_key=""):
+def validate_command(operation, timeout, request_key="", longest=300):
+    """A hosted function ends after 300 seconds; a private server may allow more."""
     if operation not in {"build", "validate", "calculate", "measure", "studio"}:
         raise ExecutionFailure("Unsupported CAD operation")
-    if not isinstance(timeout, int) or not 1 <= timeout <= 300:
+    if not isinstance(timeout, int) or not 1 <= timeout <= longest:
         raise ExecutionFailure("CAD operation timeout is outside its isolated boundary")
     if request_key and not re.fullmatch(r"[a-f0-9]{64}", request_key):
         raise ExecutionFailure("Invalid CAD operation request key")
@@ -174,8 +179,39 @@ class VercelExecutor:
 
     async def execute(self, name, operation, timeout, path=""):
         read_timeout = min(max(float(timeout) + 60.0, 60.0), 360.0)
-        async with self.sdk_session(read_timeout=read_timeout):
-            return await self.command(await self.box(name), ["execute", "--operation", operation, "--timeout", str(timeout), "--path", path], timeout + 15)
+        key, deadline = secrets.token_hex(32), time.monotonic() + timeout + 15
+        try:
+            async with self.sdk_session(read_timeout=read_timeout):
+                return await self.command(await self.box(name), ["execute", "--operation", operation, "--timeout", str(timeout),
+                                                                 "--path", path, "--request-key", key], timeout + 15)
+        except ExecutionFailure:
+            raise
+        except Exception as exc:
+            logging.getLogger("forma.execution").warning("cad_connection_lost", extra={"reason": type(exc).__name__})
+            return await self._answer_after_all(name, key, deadline)
+
+    async def _answer_after_all(self, name, key, deadline):
+        """The connection broke. The command may still run or be finished; if not, the machine was lost."""
+        silent = 0
+        while time.monotonic() < deadline and silent < 5:
+            try:
+                running = any(key in p["args"] and p["status"] == "running" for p in await self.list_execution_processes(name))
+                silent = 0
+            except ExecutionFailure:
+                raise
+            except Exception:
+                running, silent = True, silent + 1
+            try:
+                async with self.sdk_session(read_timeout=60):
+                    return await self.command(await self.box(name), ["inspect", "--request-key", key])
+            except ExecutionFailure:
+                raise
+            except Exception:
+                pass  # no answer of this command yet
+            if not running:
+                break
+            await asyncio.sleep(2)
+        raise SandboxExpired("The build environment stopped during the command.")
 
     async def start_execution(self, name, operation, timeout, path="", request_key=""):
         """Start one CAD command without holding the caller until it finishes.

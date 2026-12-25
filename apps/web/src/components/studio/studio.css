@@ -61,6 +61,8 @@
 .st-triple { display: grid; grid-auto-flow: column; gap: 6px; }
 .st-box { border: 1px solid var(--border); border-radius: 7px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
 .st-current { border-color: var(--primary); }
+.st-draft { background: var(--accent); color: var(--accent-foreground); border-radius: 5px; padding: 6px 8px; }
+.st-points { margin: 6px 0 0; padding-left: 18px; }
 .st-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .st-wrap { flex-wrap: wrap; justify-content: flex-start; }
 .st-refs { display: grid; gap: 6px; }

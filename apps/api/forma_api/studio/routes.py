@@ -89,7 +89,7 @@ async def read(project_id: str, request: Request, response: Response):
     revision, history, messages, files, jobs, models = await asyncio.gather(
         service.current(key),
         db.rest("design_revisions", params={**mine, "order": "number.desc", "limit": "100",
-                                            "select": "number,parent_number,author,message,changes,created_at"}),
+                                            "select": "number,parent_number,author,message,changes,verdict,created_at"}),
         db.rest("design_messages", params={**mine, "order": "id.desc", "limit": "100"}),
         db.rest("design_files", params={**mine, "order": "created_at.desc", "limit": "100"}),
         db.rest("design_jobs", params={**mine, "order": "created_at.desc", "limit": "30",
@@ -190,9 +190,17 @@ async def job(project_id: str, job_id: str, request: Request, response: Response
 
 @router.post("/{project_id}/jobs/{job_id}/cancel")
 async def cancel(project_id: str, job_id: str, request: Request, response: Response):
+    """Stop now. A chat keeps its last working version, as it does when it stops for any other reason."""
     project, _ = await enter(project_id, request, response, write=True)
-    rows = await db.rest("design_jobs", "PATCH", params={"id": f"eq.{repo.identifier(job_id)}", "project_id": f"eq.{project['id']}",
+    row = await db.one("design_jobs", {"id": f"eq.{repo.identifier(job_id)}", "project_id": f"eq.{project['id']}"}, required=False)
+    if row and row["kind"] == "chat" and row["status"] == "running" and row["state"].get("saved"):
+        kept = await service.finish(row, row["worker"], service.stopped(row, "You stopped this request."))
+    else:
+        kept = False
+    rows = kept or await db.rest("design_jobs", "PATCH", params={"id": f"eq.{repo.identifier(job_id)}", "project_id": f"eq.{project['id']}",
                          "status": "in.(queued,running)"}, body={"status": "cancelled", "state": {}})
+    if rows and row and not kept:
+        await service.forget(row, [*row["state"].get("made", []), *row["state"].get("trash", [])])
     if rows:
         design = await db.one("designs", {"project_id": f"eq.{project['id']}"})
         if design["sandbox"]:

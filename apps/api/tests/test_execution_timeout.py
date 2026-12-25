@@ -46,9 +46,10 @@ async def test_execute_scopes_sandbox_sdk_to_command_deadline_plus_buffer(monkey
     assert captured["client"].timeout.read == 240
     assert captured["client"].timeout.connect == 30
     assert captured["command_timeout"] == 195
-    assert captured["args"] == [
-        "execute", "--operation", "build", "--timeout", "180", "--path", "parts/engine.py"
+    assert captured["args"][:-1] == [
+        "execute", "--operation", "build", "--timeout", "180", "--path", "parts/engine.py", "--request-key"
     ]
+    assert len(captured["args"][-1]) == 64
     assert captured["active"] is False
 
 

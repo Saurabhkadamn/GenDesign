@@ -91,7 +91,7 @@ def load_shape(path):
         reader.TransferRoots()
         shape = cq.Shape.cast(reader.OneShape())
     else:
-        from feature_engine import read_brep
+        from steps import read_brep
         shape = read_brep(path)
     facts = {"format": suffix[1:].upper(), "source": "solid"}
     if not shape.Solids() and shape.Faces():
@@ -214,7 +214,7 @@ def load_mesh(path):
         outer = min(around, key=lambda p: p[1])
         outer[0] = outer[0].cut(solid)
     from feature_engine import tidy, volume
-    solids = [tidy(p[0]) for p in parts]
+    solids = [tidy(p[0])[0] for p in parts]
     shape, expected = solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids), sum(sizes)
     if abs(volume(shape) - expected) > 1e-3 * expected:
         raise ImportProblem("The solid made from this mesh does not match the mesh.")
@@ -398,7 +398,8 @@ def export(parts, output, formats, name="design", flats=None):
 
     A format that cannot be made gives a record without a name that says why; the other files are kept.
     """
-    from feature_engine import heal, volume, write_brep
+    from feature_engine import heal, volume
+    from steps import write_brep
 
     output, records = Path(output), []
     parts = [{**p, "shape": heal(p["shape"])} for p in parts]

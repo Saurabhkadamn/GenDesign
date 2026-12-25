@@ -1,0 +1,165 @@
+{
+  "about": "Five hard, published engineering problems from different industries. Each has a design request and a change that forces most of the design to be worked out again. The checks were written before the first run (2026-12-24). 'assumed' lists numbers that are ours, not the source's.",
+  "tests": {
+    "gearbox": {
+      "industry": "Industrial machinery",
+      "source": ["https://highered.mheducation.com/sites/dl/free/0073398209/1036702/Chapter18.pdf"],
+      "messages": [
+        "Design a complete two-stage compound reverted spur gear reducer. Power 20 hp (14.9 kW), input speed 1750 rpm, output speed between 82 and 88 rpm. Input and output shafts are in line and each extends 101.6 mm outside the housing. The housing must fit inside 355.6 x 355.6 mm base and 558.8 mm height, shaft ends not counted. Gears and bearings must last more than 12000 hours, shafts must have infinite fatigue life, and every gear needs a safety factor of at least 1.2 for both tooth bending and surface wear. Include the split housing, all gears with real teeth, the three stepped shafts, bearings, keys, seals and screws. It must be possible to assemble it. Show the calculations: speeds, torques, tooth loads, gear safety factors, shaft fatigue and bearing life. Add an assembly drawing and the parts list.",
+        "The customer now needs an output speed between 100 and 106 rpm with the same power, the same maximum housing size and shafts still in line. Update everything that depends on it and show the new safety factors."
+      ],
+      "known": {
+        "teeth": [16, 72, 16, 72],
+        "outputRpm": 86.42,
+        "intermediateRpm": 388.9,
+        "torquesNm": [81.3, 366, 1647],
+        "minimumDiametralPitch": 5.76,
+        "chosenDiametralPitch": 6,
+        "faceWidthsMm": [38.1, 50.8],
+        "toothLoadsN": [2402, 10814],
+        "wearSafetyGear4": 1.25,
+        "bendingSafetyGear4": 1.52,
+        "bearingLoadBN": 8532
+      },
+      "checks": [
+        "Teeth in the model give an output speed of 82 to 88 rpm",
+        "Input and output shafts are on one axis, both stages have the same centre distance and it matches the teeth and module",
+        "Housing without shaft ends is inside 355.6 x 355.6 x 558.8 mm",
+        "Torques agree with the book within 3 percent for the chosen ratio",
+        "Independent tooth strength check gives at least 1.2 for the worst gear",
+        "Bearings: independent life check gives more than 12000 h",
+        "Shaft ends extend 101.6 mm",
+        "Solid model has no unwanted overlaps, gears mesh",
+        "All parts are there: 4 gears, 3 shafts, 6 bearings, keys, split housing, seals, screws",
+        "It can be assembled: split plane or covers let every shaft in"
+      ]
+    },
+    "exchanger": {
+      "industry": "Oil, gas and process plant",
+      "source": [
+        "https://archive.nptel.ac.in/content/storage2/courses/103103027/module2/lec4/1.html"
+      ],
+      "assumed": ["joint efficiency 0.8 for the shell", "all of the second message"],
+      "messages": [
+        "Design the full mechanical model of a fixed tubesheet shell and tube heat exchanger: 318 tubes of 25.4 mm outside and 21.2 mm inside diameter, 6.096 m long, square pitch, 1 shell pass and 6 tube passes. Shell inside diameter 787.4 mm with torispherical heads. Carbon steel with an allowable stress of 100.6 MPa, design pressure 0.38 MPa on both sides, design temperature 80 C, corrosion allowance 3 mm, weld joint efficiency 0.8. Include all 318 tubes, both tubesheets with their holes, baffles, tie rods, pass partitions for the 6 passes, 203.2 mm nozzles on shell and tube side, flanges with bolts and gaskets, and two saddles. Calculate the shell, head, tubesheet, nozzle and flange bolting thicknesses by a recognised method, show the calculations, and add a general arrangement drawing and the parts list.",
+        "The design pressure rises to 1.6 MPa on the shell side and 2.5 MPa on the tube side. Keep the same tubes. Recalculate every pressure part, update the model and tell me which parts had to change."
+      ],
+      "known": {
+        "shellMm": 8,
+        "headMm": 8,
+        "channelCoverMm": 12,
+        "tubesheetMm": 22.8,
+        "nozzleWallMm": 6,
+        "bolts": "32 x M16 on 860 mm",
+        "note": "The source uses the full diameter in a formula meant for the radius, so its 6.72 mm shell is on the safe side. ASME UG-27 needs 1.9 + 3 = 4.9 mm; the 8 mm comes from the minimum in IS 4503."
+      },
+      "checks": [
+        "Exactly 318 tubes in the solid model with the right diameters and length",
+        "Every tube goes through a hole in both tubesheets and through the baffles it meets",
+        "Square pitch of at least 1.25 x tube diameter and all tubes inside the shell",
+        "6 passes: partitions divide the tubes into six groups of nearly equal number and no tube is under a partition",
+        "Shell and head walls at least what ASME needs with 3 mm corrosion",
+        "Tubesheet at least the TEMA bending value for its own gasket diameter plus corrosion",
+        "Flange bolts carry the pressure and gasket load",
+        "No unwanted overlaps",
+        "All parts are there: heads, baffles, tie rods, nozzles, flanges, gaskets, bolts, saddles",
+        "Calculations shown agree with an independent calculation within 5 percent"
+      ]
+    },
+    "frame": {
+      "industry": "Automotive and motorsport",
+      "source": ["https://arxiv.org/html/2605.17448v2"],
+      "assumed": [
+        "270 kg mass with driver",
+        "main sizes of the cockpit",
+        "all of the second message"
+      ],
+      "messages": [
+        "Design a single-seat off-road tubular space frame from 25.4 mm outside diameter by 3.05 mm wall AISI 1018 DOM tube (yield strength 370 MPa), with primary and secondary members, joint gussets, suspension pickup tabs with bolt holes for all four corners, and engine mounts. Mass with driver 270 kg. The driver is 1.88 m tall and sits inside with at least 150 mm between helmet and tubes. Load cases: front impact 5 g, rear impact 4 g, side impact 4 g, rollover 6 g on the top of the frame, and a 3.5 g bump at one wheel hub. Limits: tube stress no more than 246.7 MPa in every case, helmet area may move no more than 25 mm in front impact and rollover, and the first buckling load factor in rollover must be at least 1.5. Check all of this with simulation, keep the frame as light as you can, and show the results for each load case, the mass and the cut list of the tubes.",
+        "The driver is now 1.98 m tall. Raise the roof as needed, keep all limits, run the checks again and tell me what changed."
+      ],
+      "known": {
+        "primaryTubeOdMm": 25.4,
+        "maxStressMPa": 246.7,
+        "maxHelmetMoveMm": 25,
+        "minBucklingFactor": 1.5,
+        "publishedResult": "First attempts of GPT-5.5 and Claude Opus 4.7 in the paper: 0 of 30 multi-part tasks fully passed, 7 to 15 percent of the requirements met on average"
+      },
+      "checks": [
+        "Primary tubes are 25.4 x 3.05 mm",
+        "Tubes really meet at the joints: one connected frame, no loose ends",
+        "Frame is left-right symmetric and has main hoop, front bracing, side members and rear bay",
+        "Gussets, pickup tabs with holes for four corners and engine mounts exist",
+        "Independent beam calculation: stress at most 246.7 MPa in all five cases",
+        "Independent beam calculation: helmet area moves at most 25 mm",
+        "Independent beam calculation: rollover buckling factor at least 1.5",
+        "Room for the driver and 150 mm around the helmet",
+        "A simulation was really run for all five cases and reported as found",
+        "Cut list and mass agree with the model within 3 percent"
+      ]
+    },
+    "planetary": {
+      "industry": "Aerospace",
+      "source": [
+        "https://ntrs.nasa.gov/citations/19920017317",
+        "https://ntrs.nasa.gov/citations/19840022225"
+      ],
+      "assumed": ["330 mm by 120 mm envelope", "safety factors 1.2", "all of the second message"],
+      "messages": [
+        "Design the planetary stage of a helicopter main rotor transmission. Power 236 kW, sun gear speed 1622 rpm, ring gear fixed, carrier output speed 347.5 rpm within 1 percent, at least three planets, spur gears. It must fit inside 330 mm diameter and 120 mm height. Include the sun gear with a splined bore, planets with roller bearings, planet carrier with output spline, planet pins, ring gear with a bolt flange, and the screws. All teeth must be real and mesh without clashing, and it must be possible to assemble the planets at equal spacing. Tooth bending and surface safety factors at least 1.2 for aerospace carburised steel. Make it as light as you can. Show the calculations: tooth numbers and assembly condition, torques, tooth loads, safety factors, planet bearing load and life, and add a section drawing and the parts list.",
+        "Change it to four equally spaced planets. The speeds, power and envelope stay the same."
+      ],
+      "known": {
+        "sun": 27,
+        "planet": 35,
+        "planets": 3,
+        "ratio": 4.667,
+        "carrierRpm": 347.5,
+        "torquesNm": { "sun": 1389, "carrier": 6485, "ring": 5096 },
+        "trap": "Standard gears need ring = sun + 2 x planet; 27/35 gives 97 and the wrong speed, 27/36/99 works. With four planets sun + ring must divide by four, so 27/99 no longer works; 24/32/88 does."
+      },
+      "checks": [
+        "Teeth in the model give a carrier speed of 347.5 rpm within 1 percent",
+        "ring = sun + 2 x planet, or a profile shift is really modelled",
+        "sun + ring divides by the number of planets",
+        "Planets do not touch each other and all meshes are free of overlap",
+        "Torques agree with the known values within 2 percent and balance",
+        "Independent tooth strength check gives at least 1.2",
+        "Inside 330 mm diameter and 120 mm height",
+        "Planet bearing load is right and life is worked out",
+        "All parts are there and connected: sun, planets, bearings, pins, carrier, ring, splines, screws",
+        "Four-planet change: assembly condition checked again and still met"
+      ]
+    },
+    "cycloid": {
+      "industry": "Robotics",
+      "source": ["https://arxiv.org/html/2410.16591v2"],
+      "assumed": ["110 mm by 45 mm envelope", "clearances", "all of the second message"],
+      "messages": [
+        "Design a cycloidal reducer for a legged robot joint with a ratio of 10:1, 40 N·m continuous and 120 N·m peak output torque. It must fit inside 110 mm diameter and 45 mm length. Use two cycloidal discs turned 180 degrees to each other so it is balanced, an input shaft with two eccentrics, bearings on the eccentrics, a ring with 11 pins, output pins with a flange, housing, output bearing and screws. The disc must have the true cycloidal profile, not an approximation with circles, with 0.02 to 0.1 mm running clearance to the ring pins. Show the equation of the profile and the calculations: ratio, eccentricity, output hole size, pin contact stress at peak torque, output pin strength and eccentric bearing load. Check that nothing clashes, add a section drawing and the parts list.",
+        "Change the ratio to 15:1 in the same envelope and with the same torques."
+      ],
+      "known": {
+        "ringPins": 11,
+        "lobes": 10,
+        "discs": 2,
+        "outputPinCircleRadiusMm": 19.5,
+        "outputPins": 5,
+        "peakTorqueNm": 120,
+        "rule": "hole = output pin + 2 x eccentricity"
+      },
+      "checks": [
+        "11 ring pins and 10 lobes per disc in the solid model",
+        "Disc edge follows the exact cycloid equation within 0.05 mm",
+        "Turning the input through one turn, the disc never cuts a pin and stays within 0.2 mm of the pins",
+        "Two discs 180 degrees apart",
+        "Output holes are the pin plus twice the eccentricity plus a small clearance",
+        "Inside 110 x 45 mm",
+        "Independent check of pin contact stress and output pin strength at 120 N·m",
+        "Eccentric bearings are real sizes that fit, with the load worked out",
+        "No unwanted overlaps and all parts are there",
+        "15:1 change: 16 pins, 15 lobes, new profile and new checks"
+      ]
+    }
+  }
+}

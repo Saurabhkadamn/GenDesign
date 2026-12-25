@@ -218,6 +218,23 @@ def test_report_cache_and_comparison(tmp_path, monkeypatch):
     assert len(list((tmp_path / "cache/a1/view").glob("*.npz"))) == 4
 
 
+def test_pairs_without_an_answer_are_named_and_the_others_are_still_tested(monkeypatch):
+    items = [{"id": n, "name": n, "shape": cq.Solid.makeBox(10, 10, 10, cq.Vector(x, 0, 0))} for n, x in (("c", 0), ("b", 6), ("a", 12), ("far", 90))]
+    late = studio.interference(items, seconds=-1)
+    assert late["status"] == "not_checked" and late["untested"] == [["b", "c"], ["a", "b"]] and "time" in late["message"]
+    real, calls = studio.volume, []
+
+    def breaks_once(shape):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("kernel")
+        return real(shape)
+    monkeypatch.setattr(studio, "volume", breaks_once)
+    result = studio.interference(items)
+    assert result["status"] == "not_checked" and result["untested"] == [["b", "c"]] and "failed on b and c" in result["message"]
+    assert [(c["a"], c["b"]) for c in result["clashes"]] == [("b", "a")] and result["pairsTested"] == 1
+
+
 def test_clash_is_found_and_can_be_intended(tmp_path, monkeypatch):
     model = machine(gap=-3)
     result = run(tmp_path, monkeypatch, model)

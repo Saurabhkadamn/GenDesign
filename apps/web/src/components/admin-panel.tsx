@@ -94,6 +94,7 @@ export function AdminPanel() {
     limits: defaultLimits,
     signupsOpen: false,
     trialMonthlyUsd: 5,
+    taskUsd: 3,
     aiPrices: {},
   });
   const [busy, setBusy] = useState(false);

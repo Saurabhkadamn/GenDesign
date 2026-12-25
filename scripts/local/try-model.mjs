@@ -2,6 +2,9 @@
 //   node scripts/local/try-model.mjs                 (all requests below)
 //   node scripts/local/try-model.mjs --only=pump     (one of them)
 //   node scripts/local/try-model.mjs --brief="..."   (your own request)
+//   node scripts/local/try-model.mjs --set=hard      (five hard published problems; add --only=cycloid for one)
+// The hard set comes from fixtures/hard-tests.json. It also saves a STEP file of every version, for the
+// independent check: scripts/evaluation/hard_checks.py.
 // Connect the model first in the local app: Settings, Models. This script never reads or changes the key.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,7 +12,6 @@ import path from 'node:path';
 const API = process.env.FORMA_API_ORIGIN ?? 'http://127.0.0.1:8000';
 const ORIGIN = process.env.FORMA_ORIGIN ?? 'http://127.0.0.1:3000';
 const folder = path.resolve(import.meta.dirname, '../../.forma-local');
-const LIMIT_MS = 20 * 60 * 1000;
 
 // From different fields on purpose. The second message of each is a change to the finished design.
 const REQUESTS = {
@@ -51,6 +53,15 @@ async function call(route, body) {
 
 const option = (name) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const hard = option('set') === 'hard';
+const LIMIT_MS = (hard ? 60 : 20) * 60 * 1000;
+if (hard) {
+  const { tests } = JSON.parse(
+    readFileSync(path.resolve(import.meta.dirname, '../../fixtures/hard-tests.json')),
+  );
+  for (const name of Object.keys(REQUESTS)) delete REQUESTS[name];
+  for (const [name, test] of Object.entries(tests)) REQUESTS[name] = test.messages;
+}
 const chosen = option('brief')
   ? { own: [option('brief')] }
   : option('only')
@@ -73,6 +84,25 @@ if (!working) {
   process.exit(1);
 }
 console.log(`Model: ${working.model_id}\n`);
+
+/** Save a STEP file of the open version next to the results. */
+async function saveStep(base, number, name) {
+  try {
+    const { job } = await call(`${base}/exports`, { base: number, formats: ['step'] });
+    let now;
+    do {
+      await new Promise((r) => setTimeout(r, 1000));
+      now = await call(`${base}/jobs/${job}`);
+    } while (['queued', 'running'].includes(now.status));
+    const link = Object.values(now.links ?? {})[0];
+    if (!link) return `not exported: ${now.result?.message ?? now.status}`;
+    const file = path.join(folder, `${name}.step`);
+    writeFileSync(file, Buffer.from(await (await fetch(link)).arrayBuffer()));
+    return file;
+  } catch (error) {
+    return `not exported: ${error.message}`;
+  }
+}
 
 const results = [];
 for (const [name, messages] of Object.entries(chosen)) {
@@ -99,7 +129,11 @@ for (const [name, messages] of Object.entries(chosen)) {
       seconds: Math.round((Date.now() - started) / 1000),
       parts: report?.bom?.reduce((sum, b) => sum + b.quantity, 0) ?? 0,
       failedRules: report?.checks?.filter((c) => c.status !== 'passed').map((c) => c.id) ?? [],
-      clashes: report?.interference?.clashes?.filter((c) => !c.allowed).length ?? null,
+      // "No clashes" counts only when every pair was really tested.
+      clashes:
+        report?.interference?.status === 'not_checked'
+          ? null
+          : (report?.interference?.clashes?.filter((c) => !c.allowed).length ?? null),
       usage,
       answer:
         after.messages?.findLast((m) => m.role === 'assistant')?.content ??
@@ -107,6 +141,8 @@ for (const [name, messages] of Object.entries(chosen)) {
         '',
       page: `${ORIGIN}/${base}`,
     };
+    if (hard && row.savedVersion)
+      row.step3d = await saveStep(base, after.number, `hard-${name}-${row.step}`);
     results.push(row);
     console.log(
       `${row.request} (${row.step}): ${row.status}, ${row.savedVersion ? 'saved' : 'NOTHING SAVED'}, ${row.seconds} s, ` +

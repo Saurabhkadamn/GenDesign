@@ -28,6 +28,16 @@ rules, simulation, import and export still work. `node scripts/local/smoke.mjs` 
 | Import | STEP, IGES, BREP; meshes STL, 3MF, OBJ, PLY, OFF, GLB; DXF; pictures up to 5 MB, shown to AI models that can read images. PDF drawings with real text (a scan has none; upload it as a picture). A written brief as TXT or MD |
 | Export | STEP, STEP AP242, IGES, BREP, STL, 3MF, OBJ, GLB, flat pattern DXF, 2D views DXF |
 
+## How versions are protected
+
+- Every feature is tested right after it is built: valid solid, expected volume, stored tolerance, loose pieces and wall thickness. A wall
+  with no thickness, or loose pieces that run into each other, is refused. A wall thinner than 0.05 mm gives a warning with its place.
+- A chat saves its working version only when it is not worse than the open one. Worse means: it does not build, more checks or
+  overlaps fail, or fewer of them can be tested. A worse version is kept in the history as a draft with the reason. A person can open it.
+- Stop keeps the last working version of the chat.
+- One request in the chat may use a set amount of AI money (Settings, Customers; $3 at the start). At 80% the assistant is told to finish.
+- A CAD machine that is lost is replaced, and the new one continues from the finished steps in the project's private storage.
+
 ## Limits to tell customers
 
 - Imported files carry shape, not the history from the other CAD program. STEP, IGES and BREP become editable solids: faces
@@ -44,8 +54,9 @@ rules, simulation, import and export still work. `node scripts/local/smoke.mjs` 
 | Part | Place |
 | --- | --- |
 | Geometry, rules, import, export | `runtimes/python/studio.py`, `feature_engine.py`, `topology.py`, `interop.py` |
+| Face identity, wall test, saved steps | `runtimes/python/identity.py`, `walls.py`, `steps.py` |
 | Drawings | `runtimes/python/studio_drawings.py`, `drawings.py`, `drawing_export.py`, `bom.py` |
 | Simulation | `runtimes/python/simulation.py`, `cut_cells.py` |
-| Versions, jobs, chat | `apps/api/forma_api/studio/` |
+| Versions, jobs, chat | `apps/api/forma_api/studio/`; which version is worse: `versions.py`; AI money: `spend.py` |
 | Screen | `apps/web/src/components/studio/`; projects page and settings in `home.tsx` |
 | Own server | `deploy/onprem/` |

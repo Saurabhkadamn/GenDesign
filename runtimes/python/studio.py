@@ -19,18 +19,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cadquery as cq  # noqa: E402
 
 import formulas  # noqa: E402
-from feature_engine import Engine, FeatureError, material_of, volume  # noqa: E402
+from feature_engine import Engine, FeatureError, Unfinished, material_of, volume  # noqa: E402
+from steps import pack, unpack  # noqa: E402
 from topology import ReferenceError_, describe  # noqa: E402
 
 PALETTE = ("#9fb3c8", "#c8a27c", "#a9b88f", "#b79ac2", "#c98b8b", "#8fb8b0", "#c9b973", "#97a0ad")
-VIEW = 2  # raise when the saved view data changes
+VIEW = 3  # raise when the saved view data changes
 ACTIONS = ("evaluate", "export", "inspect_file", "simulate", "draw")
 
 
-def rebuild(model, root, cache):
+def engine_for(model, root, cache, until=None):
     def progress(feature):
         print(f"Forma feature: {feature}", flush=True)  # names the culprit if the kernel crashes
-    return Engine(model, files=root / "uploads", cache=cache, progress=progress).rebuild()
+    return Engine(model, files=root / "uploads", cache=cache, progress=progress, until=until)
 
 
 def settings_for(model, body):
@@ -85,26 +86,34 @@ def boxes_touch(a, b, slack=1e-6):
 def interference(items, allowed=(), seconds=40):
     started, allowed = time.perf_counter(), {tuple(sorted(pair)) for pair in allowed}
     boxes, clashes, tested = [i["shape"].BoundingBox() for i in items], [], 0
+    untested, late, broken = [], False, []  # pairs without an answer are named, so nobody takes them for "no overlap"
     for a in range(len(items)):
         for b in range(a + 1, len(items)):
             if not boxes_touch(boxes[a], boxes[b]):
                 continue
+            pair = tuple(sorted((items[a]["id"], items[b]["id"])))
             if time.perf_counter() - started > seconds:
-                return {"status": "not_checked", "clashes": clashes, "pairsTested": tested,
-                        "message": "The clash check ran out of time before every pair was tested."}
-            tested += 1
+                late = True
+                untested.append(pair)
+                continue
             try:
                 shared = volume(items[a]["shape"].intersect(items[b]["shape"]))
             except Exception:
-                return {"status": "not_checked", "clashes": clashes, "pairsTested": tested,
-                        "message": f"The clash check failed on {items[a]['id']} and {items[b]['id']}."}
+                broken.append(pair)
+                untested.append(pair)
+                continue
+            tested += 1
             if shared > 1e-3:
-                pair = tuple(sorted((items[a]["id"], items[b]["id"])))
                 clashes.append({"a": items[a]["id"], "b": items[b]["id"], "names": [items[a]["name"], items[b]["name"]],
                                 "volumeMm3": shared,
                                 "allowed": pair in allowed})
     bad = [c for c in clashes if not c["allowed"]]
-    return {"status": "failed" if bad else "passed", "clashes": clashes, "pairsTested": tested}
+    if not untested:
+        return {"status": "failed" if bad else "passed", "clashes": clashes, "pairsTested": tested}
+    said = [f"The clash check failed on {broken[0][0]} and {broken[0][1]}{f' and {len(broken) - 1} more pairs' if len(broken) > 1 else ''}."] if broken else []
+    said += ["The clash check ran out of time before every pair was tested."] if late else []
+    return {"status": "not_checked", "clashes": clashes, "pairsTested": tested, "untested": [list(p) for p in untested],
+            "message": " ".join(said)}
 
 
 def measuring(engine, items, facts):
@@ -224,6 +233,12 @@ def compare(before, after):
     def table(rows, key="id"):
         return {r[key]: r for r in rows}
 
+    def differ(a, b):
+        """The last digit of a measured number may change when a shape is saved and read again."""
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+        return a != b
+
     lines = {"parameters": [], "features": [], "bodies": [], "checks": []}
     for name in sorted(set(before["parameters"]) | set(after["parameters"])):
         a, b = before["parameters"].get(name), after["parameters"].get(name)
@@ -244,7 +259,7 @@ def compare(before, after):
     old, new = table(before["checks"]), table(after["checks"])
     for cid in [*old, *(k for k in new if k not in old)]:
         a, b = old.get(cid), new.get(cid)
-        if a is None or b is None or a["status"] != b["status"] or a.get("actual") != b.get("actual"):
+        if a is None or b is None or a["status"] != b["status"] or differ(a.get("actual"), b.get("actual")):
             lines["checks"].append({"id": cid, "name": (b or a)["name"], "before": a and a["status"],
                                     "after": b and b["status"], "actualBefore": a and a.get("actual"),
                                     "actualAfter": b and b.get("actual"), "limit": (b or a).get("limit")})
@@ -254,11 +269,16 @@ def compare(before, after):
     lines["calculations"] = [{"id": key[0], "title": title, "name": key[1], "unit": row["unit"], "after": row.get("value"),
                               "before": old[key][1].get("value") if key in old else None}
                              for key, (title, row) in new.items()
-                             if key not in old or old[key][1].get("value") != row.get("value")]
+                             if key not in old or differ(old[key][1].get("value"), row.get("value"))]
     lines["newClashes"] = [c for c in after["interference"]["clashes"] if not c["allowed"] and not any(
         {c["a"], c["b"]} == {o["a"], o["b"]} for o in before["interference"]["clashes"])]
     lines["newProblems"] = [c for c in lines["checks"] if c["after"] == "failed" and c["before"] != "failed"]
     return lines
+
+
+def view_file(engine, name):
+    key = engine.keys.get("body:" + name)
+    return engine.steps.folder / "view" / f"{key}-{VIEW}.npz" if engine.steps and key else None
 
 
 def write_view(engine, items, output):
@@ -269,8 +289,7 @@ def write_view(engine, items, output):
 
     def look(name, body):
         """Triangles, faces and edges of one part. Every edit needs them, so unchanged parts come from the cache."""
-        key = engine.keys.get("body:" + name)
-        saved = engine.cache / "view" / f"{key}-{VIEW}.npz" if engine.cache and key else None
+        saved = view_file(engine, name)
         if saved and saved.exists():
             try:
                 with np.load(saved, allow_pickle=False) as data:
@@ -289,14 +308,6 @@ def write_view(engine, items, output):
         return vertices, triangles, facts
 
     def inspect(body):
-        groups = {}
-
-        def reference(body, target, index, info):
-            """Saved with each face and edge, so a click or the AI can use it as it is."""
-            if len(body.faces) <= 1500:
-                return describe(body, target, index, groups)
-            return {"kind": info["kind"], "at": [round(v, 4) for v in info.get("mid", info["center"])], "expect": 1}
-
         vertices, triangles, ranges = triangulate(body.shape)
         faces = []
         for number, ((start, count), info, owner, face) in enumerate(zip(ranges, body.infos, body.owners, body.faces)):
@@ -305,7 +316,7 @@ def write_view(engine, items, output):
                 info["hole"] = hollow(face, info)
             faces.append({"start": start, "count": count, "feature": owner, "kind": info["kind"],
                           "center": info["center"], "area": info["area"], "hole": info["hole"],
-                          "ref": reference(body, "face", number, info),
+                          "ref": describe(body, "face", number),  # a click or the AI can use it as it is
                           **{k: info[k] for k in ("normal", "axis", "radius") if k in info}})
         edges = []
         for number, (edge, near, info) in enumerate(body.edges):
@@ -313,7 +324,7 @@ def write_view(engine, items, output):
             edges.append({"points": [[round(c, 4) for c in edge.positionAt(i / steps).toTuple()] for i in range(steps + 1)],
                           "features": sorted({body.owners[f] for f in near}), "kind": info["kind"],
                           "length": info["length"], "center": info.get("mid", info["center"]),
-                          "ref": reference(body, "edge", number, info),
+                          "ref": describe(body, "edge", number),
                           **{k: info[k] for k in ("direction", "radius") if k in info}})
         return np.asarray(vertices), np.asarray(triangles), {"faces": faces, "edges": edges, "recognised": recognise(body)}
 
@@ -338,6 +349,19 @@ def write_view(engine, items, output):
     return ["preview.glb", "topology.json"]
 
 
+def pack_steps(engine, target, always=False):
+    """Finished work for the next machine. A problem here must never spoil a finished design."""
+    if not engine.steps:
+        return False
+    try:
+        return pack(engine.steps, [engine.keys[f["id"]] for f in engine.report if f["status"] == "ok"],
+                    [path for path in (view_file(engine, name) for name in engine.bodies) if path], target, always)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"The finished steps were not packed: {type(exc).__name__}", flush=True)
+        target.unlink(missing_ok=True)
+        return False
+
+
 def plain(value):
     """numpy scalars and arrays come out of the mesh and solver code."""
     return value.tolist()
@@ -351,13 +375,19 @@ def execute(root, output):
         raise ValueError("Unknown studio action")
     folder = os.environ.get("FORMA_CACHE_DIR")
     folder = Path(folder) / request["cacheScope"] if folder and str(request.get("cacheScope", "")).isalnum() else None
-    started, files = time.perf_counter(), []
+    started, files, engine = time.perf_counter(), [], None
     try:
         if action == "inspect_file":
             from interop import inspect_file
             result = inspect_file(root / "uploads" / Path(request["file"]).name)
         else:
-            engine = rebuild(request["model"], root, folder)
+            if folder and (root / "uploads/steps.zip").is_file():  # only a new machine gets it
+                unpack(root / "uploads/steps.zip", folder)
+            limit = request.get("seconds")  # a run that needs longer continues in the next one, instead of being stopped
+            engine = engine_for(request["model"], root, folder, started + 0.6 * limit if limit else None)
+            engine.rebuild()
+            if limit and engine.worked and time.perf_counter() - started > 0.4 * limit:
+                raise Unfinished(len(engine.report), len(engine.report))  # what comes now gets the full time
             items, result = summary(engine)
             if action == "evaluate":
                 if request.get("before"):  # the saved report of the open design
@@ -378,9 +408,13 @@ def execute(root, output):
                 from simulation import run_study
                 result["study"], files = run_study(engine, request["study"], output)
         result = {"status": "done", **result}
+    except Unfinished as exc:
+        result, files = {"status": "unfinished", "done": exc.done, "total": exc.total}, []
     except (FeatureError, ReferenceError_, formulas.FormulaError, ValueError) as exc:
         result = {"status": "failed", "message": str(exc)[:2000]}
         files = []
+    if engine and request.get("share"):
+        result["steps"] = pack_steps(engine, output / "steps.zip", result["status"] == "unfinished")
     result["files"] = [{"name": n, "bytes": (output / n).stat().st_size} for n in files]
     result["seconds"] = round(time.perf_counter() - started, 3)
     (output / "studio-result.json").write_text(json.dumps(result, allow_nan=False, default=plain), encoding="utf-8")

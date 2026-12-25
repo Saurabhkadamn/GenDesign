@@ -8,6 +8,7 @@ import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { accounts } from './smoke-accounts.mjs';
 import { customers } from './smoke-customers.mjs';
+import { VERSION_SCRIPTS, versions } from './smoke-versions.mjs';
 
 const API = process.env.FORMA_API_ORIGIN ?? 'http://127.0.0.1:8000';
 const ORIGIN = process.env.FORMA_ORIGIN ?? 'http://127.0.0.1:3000';
@@ -216,6 +217,7 @@ const wrong = structuredClone(PUMP);
 wrong.find((o) => o.feature?.id === 'cavity_a').feature.inputs.radius = 5;
 // Each script is the list of tool calls the stand-in model makes for one request.
 const SCRIPTS = [
+  ...VERSION_SCRIPTS,
   ['connection_check', () => [['connection_check', { value: 'ready' }]]],
   [
     'gear pump',
@@ -354,9 +356,8 @@ function startModel() {
     );
     const asked = JSON.stringify(messages[last].content).split('<current_design>')[0],
       turn = messages.slice(last).filter((m) => m.role === 'assistant').length;
-    const calls = (SCRIPTS.find(([word]) => asked.includes(word)) ?? SCRIPTS[0])[1](
-      messages[last].content,
-    );
+    const calls = (SCRIPTS.find(([word]) => asked.includes(word)) ??
+      SCRIPTS.find(([word]) => word === 'connection_check'))[1](messages[last].content);
     const [name, input] = calls[Math.min(turn, calls.length - 1)];
     seen.push({
       name,
@@ -461,6 +462,11 @@ work: try {
   }
   if (process.argv.includes('--part=customers')) {
     await customers({ call, check, refused, feature, API, ORIGIN });
+    console.log(`\n${passed} checks passed.`);
+    break work;
+  }
+  if (process.argv.includes('--part=versions')) {
+    await versions({ call, check, seen });
     console.log(`\n${passed} checks passed.`);
     break work;
   }
@@ -592,7 +598,8 @@ work: try {
       sheets: [sheet('part', body), sheet('whole', null)],
     });
     state = await read();
-    const drawn = job.status === 'done' && (await (await fetch(state.view['drawings.json'])).json());
+    const drawn =
+      job.status === 'done' && (await (await fetch(state.view['drawings.json'])).json());
     check(
       'drawings are made and can be downloaded',
       drawn &&

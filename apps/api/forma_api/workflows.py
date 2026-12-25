@@ -88,12 +88,14 @@ async def release_studio(*, job_id: str) -> None:
 @wf.workflow
 async def studio_workflow(*, job_id: str, worker: str) -> dict:
     try:
-        for _ in range(200):
+        for _ in range(1500):  # well above the chat's own limit of steps, with room for waiting and long rebuilds
             state = await advance_studio(job_id=job_id, worker=worker)
             if state == "done":
                 break
             if state.startswith("wait:"):
                 await workflow.sleep(f"{int(state[5:])} seconds")
+        else:
+            await release_studio(job_id=job_id)
     except Exception:
         await release_studio(job_id=job_id)
     return {"jobId": job_id}

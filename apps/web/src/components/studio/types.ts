@@ -66,10 +66,12 @@ export type Job = {
   links?: Record<string, string>;
 };
 export type UploadFile = { id: string; name: string; stored_name: string; bytes: number; summary: Record<string, Json> | null };
+/** What the engine found, not what the assistant says. Versions from before this existed have none. */
+export type Verdict = { open: string[]; notes: string[]; opened: boolean; why: string[] };
 export type StudioState = {
   project: { id: string; name: string };
   number: number; model: Model; report: Report | null; changes: Changes | null; view: Record<string, string>;
-  history: { number: number; parent_number: number; author: 'user' | 'assistant'; message: string; changes: Changes | null; created_at: string }[];
+  history: { number: number; parent_number: number; author: 'user' | 'assistant'; message: string; changes: Changes | null; verdict: Verdict | null; created_at: string }[];
   messages: { id: number; role: 'user' | 'assistant'; content: string }[];
   files: UploadFile[]; aiReady: boolean; active: Job | null; studies: Job[];
 };
@@ -81,5 +83,8 @@ export type Operation = { op: string; [key: string]: unknown };
 
 export const round = (value: number | null | undefined, digits = 4) =>
   value === null || value === undefined ? '–' : Number((Math.abs(value) < 1e-12 ? 0 : value).toPrecision(digits)).toLocaleString('en', { maximumFractionDigits: 6 });
-export const words = (ref: Ref) =>
-  Object.entries(ref).filter(([k]) => k !== 'expect').map(([k, v]) => (v === true ? k : `${k} ${Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? round(x) : x)).join(', ') : v}`)).join(' · ');
+export const words = (ref: Ref) => {
+  if (ref.id) return `Face of ${ref.feature ?? String(ref.id).split('/')[0]}`;
+  if (ref.meets) return `Edge between ${(ref.between as string[] | undefined ?? (ref.meets as string[]).map((n) => n.split('/')[0])).join(' and ')}`;
+  return Object.entries(ref).filter(([k]) => k !== 'expect').map(([k, v]) => (v === true ? k : `${k} ${Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? round(x) : x)).join(', ') : v}`)).join(' · ');
+};

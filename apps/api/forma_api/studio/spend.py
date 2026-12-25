@@ -1,14 +1,19 @@
 """The price of one AI call: reserved before the call, corrected after it."""
 import json
+import time
 
 import httpx
 from langsmith import tracing_context
 
 from .. import db, models
+from ..contracts import AppSettings
 
 # US dollars per million tokens, used when the administrator has not entered the model's price. High on purpose.
 SAFE = {"input": 5.0, "cached": 5.0, "output": 25.0}
-MOST, PICTURE = 16000, 3000
+PICTURE = 3000
+# How long one answer may be, in tokens. A connection lasts at most 240 seconds, so a slow model gets shorter answers
+# and a fast one longer answers. An answer that does not fit in the time is lost, but still paid.
+FIRST, SHORTEST, LONGEST, SECONDS = 16000, 4000, 32000, 200
 UNBILLED = ("rate_limit", "overloaded", "context_overflow", "configuration", "free_only")
 
 
@@ -47,11 +52,24 @@ def actual(result, rates) -> float:
             + (result.get("outputTokens") or 0) * rates["output"]) / 1e6
 
 
-async def paid_turn(job, config, messages, sent, tools):
+async def used(job) -> float:
+    """The part of its budget that this request has used: 1 is all of it. A running call counts with its highest cost."""
+    settings = (await db.one("app_settings", {"id": "eq.true"}))["settings"]
+    rows = await db.rest("ai_usage", params={"job_id": f"eq.{job['id']}", "select": "usd"})
+    return round(sum(float(row["usd"]) for row in rows) / float(settings.get("taskUsd") or AppSettings().taskUsd), 6)
+
+
+def longest_answer(speed) -> int:
+    """speed: tokens a second that this model wrote so far in this chat, or None."""
+    return FIRST if not speed else int(min(max(speed * SECONDS, SHORTEST), LONGEST))
+
+
+async def paid_turn(job, config, messages, sent, tools, speed=None):
     """Ask the model only when the workspace can pay for the longest possible answer."""
     rates = await price(config)
     held = await db.rpc("reserve_ai", {"p_job": job["id"], "p_model": config["model_id"], "p_input_usd": input_tokens(messages, tools) * rates["input"] * 1.25 / 1e6,
-                                       "p_token_usd": rates["output"] / 1e6, "p_tokens": MOST})
+                                       "p_token_usd": rates["output"] / 1e6, "p_tokens": longest_answer(speed)})
+    started = time.monotonic()
     try:
         # Customers' designs never go to the tracing service, also when it is on for our own workspaces.
         with tracing_context(enabled=None if held.get("own") else False):
@@ -60,6 +78,9 @@ async def paid_turn(job, config, messages, sent, tools):
         if exc.category in UNBILLED:
             await settle(held, 0, {})
         raise  # after any other failure the provider may still charge, so the reserved cost stays
+    seconds, written = time.monotonic() - started, result.get("outputTokens") or 0
+    if written >= 500:  # the start of a short answer says little about the speed
+        result = {**result, "speed": written / max(seconds, 0.1)}
     if (result.get("fallback") or {}).get("to"):  # another model answered, at its own price
         rates = await price({**config, "model_id": result["fallback"]["to"]})
     if result.get("cost") is not None or result.get("inputTokens"):  # without a count the reserved cost stays

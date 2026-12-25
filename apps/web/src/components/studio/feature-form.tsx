@@ -141,7 +141,7 @@ function tidy(value: Json, type: string): Json {
   if (typeof value === 'string') return read(value);
   if (Array.isArray(value)) return value.map((v) => tidy(v, type));
   if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== '').map(([k, v]) => [k, ['kind', 'file', 'layer', 'code', 'feature', 'between', 'normal', 'parallel', 'extreme', 'id'].includes(k) ? v : tidy(v, type)]));
+    return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== '').map(([k, v]) => [k, ['kind', 'file', 'layer', 'code', 'feature', 'between', 'normal', 'parallel', 'extreme', 'id', 'meets', 'beside', 'ends'].includes(k) ? v : tidy(v, type)]));
   return value;
 }
 

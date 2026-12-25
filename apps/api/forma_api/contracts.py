@@ -315,6 +315,7 @@ class AppSettings(Contract):
     limits: Limits = Field(default_factory=Limits)
     signupsOpen: bool = False
     trialMonthlyUsd: float = Field(default=5, ge=0, le=100000)
+    taskUsd: float = Field(default=3, ge=0.05, le=10000)
     aiPrices: dict[str, AiPrice] = Field(default_factory=dict, max_length=50)
 
 

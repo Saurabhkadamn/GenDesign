@@ -20,6 +20,7 @@ from pathlib import Path
 from .execution import MAX_FILE, ExecutionFailure, SandboxExpired, filename, validate_command, validate_files
 
 WORKER_SILENCE, SECOND_LOOK = 60, 15
+LONGEST = 7200  # the owner of the server decides with FORMA_CAD_SECONDS; the worker checks it again
 _silent_since: dict[str, float] = {}
 
 
@@ -113,7 +114,7 @@ class FolderExecutor:
         await asyncio.to_thread(self._stage, name, files)
 
     async def start_execution(self, name, operation, timeout, path="", request_key=""):
-        validate_command(operation, timeout, request_key)
+        validate_command(operation, timeout, request_key, LONGEST)
         if path and not re.fullmatch(r"calculations/[A-Za-z0-9_/-]+\.py", path):
             raise ExecutionFailure("Invalid calculation path")
         box = self.box(name)
@@ -190,10 +191,10 @@ class FolderExecutor:
         deadline, delay = time.monotonic() + timeout + 600, 0.05  # it may wait behind other designs
         while time.monotonic() < deadline:
             state = await self.inspect_execution(name, started["processId"])
+            if state["status"] == "failed" or state["status"] == "complete" and state["receipt"].get("lost"):
+                raise SandboxExpired("The CAD worker stopped during the command.")
             if state["status"] == "complete":
                 return state["receipt"]
-            if state["status"] == "failed":
-                break
             await asyncio.sleep(delay)
             delay = min(delay * 1.5, 1)
         raise ExecutionFailure("The CAD worker did not finish this request")

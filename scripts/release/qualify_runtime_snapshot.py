@@ -21,7 +21,7 @@ RUNTIME = ROOT / "runtimes/python"
 SOURCES = ["uv.lock", "pyproject.toml", "forma_runtime.py", "requirements_check.py",
            "geometry_inspection.py", "geometry_queries.py", "control.py", "assembly_state.py", "native_assembly.py",
            "bom.py", "drawings.py", "drawing_export.py", "runtime_identity.py", "feature_catalog.py",
-           "feature_engine.py", "topology.py", "formulas.py", "sketch_solver.py", "interop.py", "threemf.py",
+           "feature_engine.py", "topology.py", "identity.py", "steps.py", "walls.py", "formulas.py", "sketch_solver.py", "interop.py", "threemf.py",
            "studio.py", "studio_drawings.py", "simulation.py", "cut_cells.py"]
 CATALOG = "apps/api/forma_api/studio/feature_catalog.json"  # one test compares it with the engine's own list
 JSON_HASH = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
@@ -58,13 +58,13 @@ async def main(args):
                              "*.archive.ubuntu.com", "pypi.org", "files.pythonhosted.org"]}
     def save(): state_path.write_text(json.dumps(state, indent=2) + "\n")
     async with session(service_options=options, httpx_client_factory=lambda: httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=30, read=900, write=120, pool=30))):
+        timeout=httpx.Timeout(connect=30, read=900, write=600, pool=30))):
         if args.resume:
             box = await sandbox.get_sandbox(name=state["name"], project_id=args.project_id)
         else:
             box = await sandbox.create_sandbox(name=args.name, project_id=args.project_id,
                 source=sandbox.SnapshotSource(snapshot_id=previous), persistent=True, destroy=False,
-                execution_time_limit=1800, ports=[], resources=sandbox.SandboxResources(vcpus=4),
+                execution_time_limit=2700, ports=[], resources=sandbox.SandboxResources(vcpus=4),
                 network_policy=sandbox.NetworkPolicy.custom(allow=allow))
             state.update(name=args.name, status="building")
             save()
@@ -134,19 +134,25 @@ async def main(args):
                 "/qualification/runtimes/python/tests", "/qualification/fixtures", "/opt/forma/native",
                 "/qualification/" + CATALOG.rsplit("/", 1)[0]])
             if "upload" not in state["completed"]:
-                await box.fs.write_bytes("/tmp/forma-build/ondsel.bundle", args.ondsel_bundle.read_bytes(), cwd="/")
-                await box.fs.write_bytes("/tmp/forma-build/json/json.hpp", header, cwd="/")
-                await box.fs.write_bytes("/tmp/forma-build/json/LICENSE", args.json_license.read_bytes(), cwd="/")
+                present = await inventory(box) if args.resume else {}
+
+                async def send(path, data):
+                    """On a slow connection a resumed build must not send again what already arrived."""
+                    if present.get(path) != hashlib.sha256(data).hexdigest():
+                        await box.fs.write_bytes(path, data, cwd="/")
+                await send("/tmp/forma-build/ondsel.bundle", args.ondsel_bundle.read_bytes())
+                await send("/tmp/forma-build/json/json.hpp", header)
+                await send("/tmp/forma-build/json/LICENSE", args.json_license.read_bytes())
                 for name in SOURCES:
-                    await box.fs.write_bytes("/tmp/forma-build/" + name, (RUNTIME / name).read_bytes(), cwd="/")
+                    await send("/tmp/forma-build/" + name, (RUNTIME / name).read_bytes())
                     await command("install-" + name.replace(".", "-"), "install", ["-m", "644", "/tmp/forma-build/" + name, "/opt/forma/" + name])
-                    await box.fs.write_bytes("/qualification/runtimes/python/" + name, (RUNTIME / name).read_bytes(), cwd="/")
+                    await send("/qualification/runtimes/python/" + name, (RUNTIME / name).read_bytes())
                 for path in (ROOT / "runtimes/native").glob("*"):
-                    if path.is_file(): await box.fs.write_bytes("/tmp/forma-build/" + path.name, path.read_bytes(), cwd="/")
+                    if path.is_file(): await send("/tmp/forma-build/" + path.name, path.read_bytes())
                 for path in (RUNTIME / "tests").glob("*.py"):
-                    await box.fs.write_bytes("/qualification/runtimes/python/tests/" + path.name, path.read_bytes(), cwd="/")
-                await box.fs.write_bytes("/qualification/fixtures/native-fourbar.json", (ROOT / "fixtures/native-fourbar.json").read_bytes(), cwd="/")
-                await box.fs.write_bytes("/qualification/" + CATALOG, (ROOT / CATALOG).read_bytes(), cwd="/")
+                    await send("/qualification/runtimes/python/tests/" + path.name, path.read_bytes())
+                await send("/qualification/fixtures/native-fourbar.json", (ROOT / "fixtures/native-fourbar.json").read_bytes())
+                await send("/qualification/" + CATALOG, (ROOT / CATALOG).read_bytes())
                 state["completed"].append("upload")
                 save()
             if not args.runtime_only_base_version:
@@ -186,6 +192,16 @@ async def main(args):
         except BaseException:
             save()
             raise
+
+
+async def inventory(box) -> dict:
+    """The files of this build that are already on the machine, with their hashes."""
+    script = ("import hashlib,json,pathlib; print(json.dumps({str(p): hashlib.sha256(p.read_bytes()).hexdigest() "
+              "for root in ('/tmp/forma-build','/qualification') for p in pathlib.Path(root).rglob('*') if p.is_file()}), file=open('/tmp/forma-inventory.json','w'))")
+    process = await box.create_process("/usr/bin/python3", ["-c", script], cwd="/", sudo=True, kill_after=120,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    await process.wait() if process.returncode is None else None
+    return json.loads(await box.fs.read_text("/tmp/forma-inventory.json", cwd="/"))
 
 
 async def compile_native(args, command):

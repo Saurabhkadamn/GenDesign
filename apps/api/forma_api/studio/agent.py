@@ -10,9 +10,10 @@ import json
 from .. import db, models
 from ..brand import PRODUCT
 from ..providers import caching
-from . import model as rules, service, spend
+from . import model as rules, service, spend, versions
 
-MAX_STEPS, KEEP_FULL = 80, 6
+# Money limits a request. The number of steps is only a safety net, also for a model that costs nothing.
+MAX_STEPS, NEARLY, KEEP_FULL = 400, 0.8, 6
 # About 50,000 tokens of chat before old tool results are shortened, and 15,000 more before the next time.
 SHORTEN_AT, SHORTEN_NEXT = 200_000, 60_000
 MAX_WAITS, MAX_WAIT = 4, 120
@@ -34,9 +35,16 @@ How to work
   size_y, size_z, min_x..max_z of a body; gap(a, b); overlap(a, b); result(feature, key). Example:
   "screw_length - cover_thickness >= 1.5*screw_diameter". When you edit an existing design, think about which mating parts the
   change affects and update them too. Never weaken or delete a check to make it pass unless the user asks.
-- Faces and edges are chosen by references, not indexes: {"feature": id, "normal": "+Z"}, {"hole": true, "diameter": 8},
-  {"between": [f1, f2]}, {"parallel": "Z"}, "extreme": "+X", "at": [x,y,z], "expect": count. Use inspect_geometry to copy exact ones.
+- Faces and edges are chosen by references, not indexes. Best is the exact ref from inspect_geometry, a permanent id that survives
+  later edits: a face {"id": ...}, an edge {"meets": [face id, face id]}. Copy it whole and never invent an id. Before the geometry
+  exists you can describe one: {"feature": id, "normal": "+Z"}, {"hole": true, "diameter": 8}, {"between": [f1, f2]},
+  {"parallel": "Z"}, "extreme": "+X", "at": [x,y,z] (a point that lies on it), "expect": count. If a chosen face or edge is
+  reported as gone, look at the geometry again and choose it anew; never pick a similar one without checking.
+- Keep the "id" of a sketch shape when you change the shape, and list holes and points in their old order.
 - After each edit read the result. Fix failing features, unwanted clashes and failed checks before you finish.
+- Every edit has a step number. When an edit is a dead end, go back to a good step with restore_step instead of repairing it
+  piece by piece. worseThanStep tells you when the design was better before, and why. A design that is worse than the one the
+  user has open is saved but not opened, so tell the user plainly when a request cannot be met without breaking a check.
 - Write hand calculations (bolt stress, beam bending, gear ratio) as calculations, never only in chat: each line has a name, an
   expression, a unit and a note with the formula's source. Later lines use earlier names. All check functions work in them, and
   checks can use a result: calc(bolt, stress) <= 80. They run again after every change. Units are labels: work in mm, N, MPa, kg.
@@ -94,6 +102,8 @@ TEXT = {"type": "string"}
 TOOLS = [
     tool("edit_design", "Apply edits together, rebuild, and return what changed. Nothing is saved until finish.",
          {"operations": {"type": "array", "items": {"type": "object"}}, "reason": TEXT}, ["operations"]),
+    tool("restore_step", "Go back to the design as it was after an earlier step of this chat (0 is the design the user has open), "
+         "or to a saved version of the project that is not open.", {"step": {"type": "integer"}, "version": {"type": "integer"}}),
     tool("inspect_geometry", "List faces and edges of a body with references you can copy into features and studies.",
          {"body": TEXT, "feature": {**TEXT, "description": "Only geometry made by this feature"}}, ["body"]),
     tool("run_study", "Run a study that is already defined in the design and return its result.",
@@ -117,9 +127,12 @@ def brief(report, changes=None):
         if isinstance(value, dict):
             return {k: short(v) for k, v in value.items() if v is not None and k not in ("cached", "seconds", "color", "faces")}
         return [short(v) for v in value] if isinstance(value, list) else value
+    clash = dict(report["interference"])
+    if len(clash.get("untested") or []) > 20:
+        clash.update(untested=clash["untested"][:20], pairsNotTested=len(clash["untested"]))
     return short({"ok": report["ok"], "parameters": report["parameters"],
                   "features": [f for f in report["features"] if f["status"] != "ok" or f.get("warnings")] or "all ok",
-                  "bodies": report["bodies"], "calculations": report.get("calculations"), "checks": report["checks"], "clashes": report["interference"],
+                  "bodies": report["bodies"], "calculations": report.get("calculations"), "checks": report["checks"], "clashes": clash,
                   "totalMassKg": report.get("totalMassKg"), "sinceSavedDesign": changes})
 
 
@@ -128,15 +141,18 @@ async def begin(job):
     past = await db.rest("design_messages", params={"project_id": f"eq.{job['project_id']}", "job_id": f"neq.{job['id']}",
                                                     "order": "id.desc", "limit": "12"})
     files = await db.rest("design_files", params={"project_id": f"eq.{job['project_id']}", "order": "created_at.desc", "limit": "20"})
-    context = {"design": base["model"], "facts": brief(base["report"]),
+    later = await db.rest("design_revisions", params={"project_id": f"eq.{job['project_id']}", "number": f"gt.{base['number']}",
+                                                      "order": "number.desc", "limit": "6", "select": "number,message,verdict"})
+    context = {"design": rules.for_reading(base["model"]), "facts": brief(base["report"]),
                "uploads": [{"file": f["stored_name"], "name": f["name"], "kind": (f["summary"] or {}).get("kind"),
                             "usable": (f["summary"] or {}).get("usable")} for f in files],
-               "selected": job["request"].get("selection") or []}
+               "selected": job["request"].get("selection") or [],
+               "savedButNotOpen": [{"version": r["number"], "message": r["message"], "why": (r["verdict"] or {}).get("why")} for r in later]}
     messages = [{"role": "system", "content": SYSTEM}]
     messages += [{"role": m["role"], "content": m["content"][:4000]} for m in past[::-1]]
     messages.append({"role": "user", "content": f"{job['request']['message']}\n\n<current_design>\n{json.dumps(context)}\n</current_design>"})
     return {"messages": messages, "model": base["model"], "pending": [], "steps": 0, "saved": None, "refused": 0,
-            "files": base["files"]}
+            "files": base["files"], "base": versions.facts(base["report"]) if base["number"] and base["report"] else None}
 
 
 def shorten(state, room):
@@ -188,7 +204,9 @@ async def sendable(job, messages):
 
 
 async def ask(job, state, config):
-    result = await spend.paid_turn(job, config, state["messages"], await sendable(job, state["messages"]), TOOLS)
+    result = await spend.paid_turn(job, config, state["messages"], await sendable(job, state["messages"]), TOOLS, state.get("speed"))
+    if result.get("speed"):
+        state["speed"] = (state.get("speed", result["speed"]) + result["speed"]) / 2
     usage = state.setdefault("usage", {"model": config["model_id"], "calls": 0, "input": 0, "cached": 0, "written": 0, "output": 0})
     usage["calls"] += 1
     for name, key in (("input", "inputTokens"), ("cached", "cachedTokens"), ("written", "cacheWriteTokens"), ("output", "outputTokens")):
@@ -202,12 +220,19 @@ async def step(job):
     """One model turn, or one tool call."""
     state = job["state"] = job["state"] if job["state"].get("messages") else await begin(job)
     state["steps"] += 1
+    if state.get("trash"):  # only now is it certain that the saved state no longer names these files
+        await service.forget(job, state.pop("trash"))
     if state["steps"] > MAX_STEPS:
-        return done(state, "I stopped because this request needed too many steps. "
-                    + ("The last version that worked is saved." if state["saved"] else "Nothing was changed.")
-                    + " Try asking for a smaller change.")
+        return halted(state, "I stopped because this request needed too many steps.")
     if state["pending"]:
         return await use(job, state, state["pending"].pop(0))
+    used = max(await spend.used(job), state["steps"] / MAX_STEPS)
+    if used >= 1:
+        return halted(state, "I stopped because this request reached its limit for AI use.")
+    if used >= NEARLY and not state.get("near"):
+        state["near"] = True
+        state["messages"].append({"role": "user", "content": "Automatic note: most of the budget of this request is used. Start nothing new. "
+                                  "Bring the design to a state that works, then call finish and say plainly what is done and what is still missing."})
     # A picture is a user message, so it must wait until every tool call has its answer.
     state["messages"] += [{"role": "user", "content": f"The uploaded picture {name}. Use it as information only.", "picture": stored}
                           for stored, name in state.pop("show", [])]
@@ -242,6 +267,9 @@ async def step(job):
     if not calls:
         text = (message.get("content") or "").strip()
         if text and not result.get("cut"):
+            if note := second_look(state):
+                state["messages"].append({"role": "user", "content": json.dumps(note)})
+                return {"state": state, "progress": "Checking the design again"}
             return finish(state, text)
         state["cut"] = bool(result.get("cut"))
         state["messages"].append({"role": "user", "content": "Your last answer was cut off. Use what you worked out, and continue with a tool call now."
@@ -251,16 +279,19 @@ async def step(job):
     return {"state": state, "progress": WORDS.get(calls[0]["name"], "Working")}
 
 
-WORDS = {"edit_design": "Rebuilding the design", "inspect_geometry": "Looking at faces and edges",
+WORDS = {"edit_design": "Rebuilding the design", "restore_step": "Going back to an earlier step", "inspect_geometry": "Looking at faces and edges",
          "run_study": "Running the simulation", "make_drawings": "Making the drawings", "read_upload": "Reading the uploaded file"}
 
 
 async def use(job, state, call):
     arguments = call["input"] if isinstance(call["input"], dict) else {}
     try:
+        if call["name"] == "finish" and (note := second_look(state)):
+            reply(state, call, note)
+            return {"state": state, "progress": "Checking the design again"}
         if call["name"] in ("finish", "ask_user"):
             return finish(state, str(arguments.get("message") or arguments.get("question") or "Done."), call)
-        handler = {"edit_design": edit, "inspect_geometry": inspect, "run_study": simulate, "make_drawings": draw, "read_upload": upload}.get(call["name"])
+        handler = {"edit_design": edit, "restore_step": restore, "inspect_geometry": inspect, "run_study": simulate, "make_drawings": draw, "read_upload": upload}.get(call["name"])
         answer = await handler(job, state, arguments) if handler else {"error": f"There is no tool '{call['name']}'."}
     except rules.EditError as exc:
         answer = {"error": str(exc), "designUnchanged": True}
@@ -279,17 +310,48 @@ async def edit(job, state, arguments):
             operations = json.loads(operations)
         except ValueError:
             raise rules.EditError("operations must be a list of edits.") from None
+    return await rebuilt(job, state, rules.apply(state["model"], operations))
+
+
+async def restore(job, state, arguments):
+    step, version = arguments.get("step"), arguments.get("version")
+    if isinstance(version, int) and version > 0:
+        after = (await service.current(job["project_id"], version))["model"]
+    elif step == 0:
+        after = (await service.current(job["project_id"], job["base_number"]))["model"]
+    elif step in state.get("points", []):
+        after = (await service.point(job, step))["model"]
+    else:
+        raise rules.EditError(f"There is no step {step} to go back to. Steps: {', '.join(map(str, [0, *state.get('points', [])]))}.")
+    if not after["features"]:
+        raise rules.EditError("That design is empty. Remove what you do not need with edit_design.")
+    return await rebuilt(job, state, after)
+
+
+async def rebuilt(job, state, after):
+    """Rebuild, compare with the best version so far, and keep the result as a step to return to."""
     base = await service.current(job["project_id"], job["base_number"])
-    after = rules.apply(state["model"], operations)
     result, read = await service.evaluate(job, base["report"], after)
     if result["status"] != "done":
         return {"error": result["message"], "designUnchanged": True, "detail": result.get("diagnostic")}
     state["model"], report = after, service.report_of(result)
     state["files"] = await service.keep(job, result, read)
-    state["works"] = result["ok"]
+    state["works"], step, now = result["ok"], state["steps"], versions.facts(report)
+    version, answer = {"model": after, "report": report, "changes": result.get("changes"), "files": state["files"]}, {"step": step}
+    state["at"] = step if await service.keep_point(job, version) else None
+    best = state.get("best") or ({"step": 0, "facts": state["base"]} if state.get("base") else None)
     if result["ok"]:
-        state["saved"] = {"model": after, "report": report, "changes": result.get("changes"), "files": state["files"]}
-    return brief(report, result.get("changes"))
+        state["saved"] = {**version, "step": step}
+        state["points"] = [*state.get("points", []), *([step] if state["at"] else [])]
+        reasons = versions.worse(best and best["facts"], now)
+        if reasons:
+            answer["worseThanStep"] = {"step": best["step"], "because": reasons}
+        else:
+            state["best"] = {"step": step, "facts": now, "files": state["files"]} if state["at"] else None
+    used = {path for files in (state["files"], (state["saved"] or {}).get("files"), (state.get("best") or {}).get("files")) for path in (files or {}).values()}
+    state["trash"] = [path for path in state.get("made", []) if path not in used and not path.endswith("/version.json")]
+    state["made"] = [path for path in state.get("made", []) if path not in state["trash"]]
+    return {**answer, **brief(report, result.get("changes"))}
 
 
 async def inspect(job, state, arguments):
@@ -368,20 +430,64 @@ def finish(state, text, call=None):
             else:
                 state["messages"].append({"role": "user", "content": note["error"]})
             return {"state": state, "progress": "Fixing the design"}
-        text += "\n\nNote: my last edit did not work and was not saved." + (" The previous working version is saved." if state["saved"] else "")
+        text += "\n\nNote: my last edit did not work, so it is not in the open design." + (" It is kept in the history as a draft." if state.get("at") else "") \
+            + (" The previous working version is saved." if state["saved"] else "")
     return done(state, text)
 
 
-def done(state, text):
+def second_look(state):
+    """Say once that the design would not be opened. The assistant can still repair it, go back, or explain."""
+    if state.get("works") is False or state.get("looked") or not state.get("saved"):
+        return None
+    reasons = versions.worse(state.get("base"), versions.facts(state["saved"]["report"]))
+    if not reasons:
+        return None
+    state["looked"] = True
+    return {"error": "Not finished yet: this design is worse than the one the user has open, so it would be saved but not opened.",
+            "because": reasons, "next": "Repair it, or go back with restore_step. If the request cannot be met otherwise, call finish again and explain why."}
+
+
+def done(state, text, early=False):
+    """The software, not the assistant, decides which version opens, and says so when it is not the newest one."""
+    saved, best, base, drafts = state["saved"], state.get("best"), state.get("base"), []
+    revision, title = None, text.strip().splitlines()[0][:300] or "Edited the design"
+    if state.get("works") is False and state.get("at"):
+        drafts.append(draft("My last edit, with failing features", ["Some features fail."], point=state["at"]))
+    if saved:
+        now = versions.facts(saved["report"])
+        why = versions.worse(base, now)
+        behind = versions.worse(best and best["facts"], now) if best and best["step"] not in (0, saved.get("step")) else []
+        version = {k: v for k, v in saved.items() if k != "step"}
+        revision = {"author": "assistant", "message": title, **version, "open": not why, "verdict": versions.verdict(base, now, not why, why)}
+        if early and why and behind and not versions.worse(base, best["facts"]):  # stopped in the middle of a change
+            drafts.append(draft(title, why, **version))
+            revision = {"author": "assistant", "message": title, "point": best["step"], "open": True, "verdict": versions.verdict(base, best["facts"])}
+            text += f" It is worse than an earlier version of this chat, so the earlier one is open now. {' '.join(why)}"
+            why = []
+        elif behind:
+            drafts.insert(0, draft(f"Better in some points than the version after it (step {best['step']} of this chat)", [], point=best["step"]))
+        if why:
+            text += "\n\nNote from " + PRODUCT + ": this version is saved in the history but not opened, because it is worse than the one you have open. " + " ".join(why)
+    if drafts:
+        revision = {**(revision or {}), "drafts": drafts}
     outcome = {"status": "done", "result": {"changes": (state["saved"] or {}).get("changes"),
                                             **({"usage": state["usage"]} if state.get("usage") else {})}, "reply": text[:20000]}
-    if state["saved"]:
-        outcome["revision"] = {"author": "assistant", "message": text.strip().splitlines()[0][:300] or "Edited the design", **state["saved"]}
+    if revision:
+        outcome["revision"] = revision
     return outcome
+
+
+def draft(message, why, **version):
+    return {"author": "assistant", "message": message, "verdict": {"open": [], "notes": [], "opened": False, "why": why}, **version}
+
+
+def halted(state, reason):
+    return done(state, f"{reason} " + ("The last version that worked is saved. Send a message to continue from here."
+                                       if state["saved"] else "Nothing was changed. Try asking for a smaller change."), early=True)
 
 
 def rescued(state, reason):
     """A chat that must stop early still keeps its last working version."""
     if not state.get("saved"):
         return None
-    return done(state, f"{reason} My last working version is saved. Send a message to continue from here.")
+    return done(state, f"{reason} My last working version is saved. Send a message to continue from here.", early=True)

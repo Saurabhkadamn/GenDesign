@@ -16,19 +16,27 @@ from pathlib import Path
 
 import cadquery as cq
 from cadquery.occ_impl.shapes import wiresToFaces
-from OCP.BRep import BRep_Builder
+from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
-from OCP.BRepTools import BRepTools
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle, BRepOffsetAPI_MakeThickSolid
+from OCP.GeomAbs import GeomAbs_JoinType
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf
 from OCP.ShapeFix import ShapeFix_Shape, ShapeFix_Solid
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopoDS import TopoDS
+from OCP.TopTools import TopTools_ListOfShape
 
 import formulas
+import identity
 import sketch_solver
 from feature_catalog import FEATURES, MATERIALS, MATERIAL_FIELDS, PROFILES
-from topology import Body, ReferenceError_, direction, dot, hollow, select
+from identity import Lines, Named, bundle, by_rule
+from steps import OFTEN, Gone, Later, Shelf, Steps
+from topology import Body, ReferenceError_, describe, face_info, direction, dot, hollow, select
+from walls import bare_line, crossing, looseness, thinnest
 
-ENGINE = "feature-engine-1"
+ENGINE = "feature-engine-3"
 CLEARANCE = {"M2": 2.4, "M2.5": 2.9, "M3": 3.4, "M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9, "M10": 11,
              "M12": 13.5, "M16": 17.5, "M20": 22, "M24": 26, "M30": 33}  # ISO 273 medium
 TAPPED = {"M2": 1.6, "M2.5": 2.05, "M3": 2.5, "M4": 3.3, "M5": 4.2, "M6": 5.0, "M8": 6.8, "M10": 8.5,
@@ -45,8 +53,32 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
+NOTHING, LOOSE = 1e-4, 0.01  # mm: no wall at all, faces that do not meet well
+_measured = {}  # one rebuild asks for the volume of the same solid many times
+_valid = []  # the last shape that passed: joining faces and the step itself both ask
+
+
 def volume(shape):
-    return sum(s.Volume(tol=1e-7) for s in shape.Solids()) if shape is not None else 0.0
+    if shape is None:
+        return 0.0
+    total = 0.0
+    for solid in shape.Solids():
+        rows = _measured.setdefault(solid.hashCode(), [])
+        size = next((v for other, v in rows if other.isEqual(solid)), None)
+        if size is None:
+            size = solid.Volume(tol=1e-7)
+            rows.append((solid, size))
+        total += size
+    return total
+
+
+def valid(shape):
+    if _valid and _valid[0].isSame(shape):
+        return True
+    if not shape.isValid():
+        return False
+    _valid[:] = [shape]
+    return True
 
 
 def heal(shape):
@@ -70,27 +102,93 @@ def heal(shape):
     return solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
 
 
+def cuts_itself(shape):
+    """True when faces of this shape cross. The kernel can call such a solid valid, above all after a repair. Slow."""
+    check = BOPAlgo_ArgumentAnalyzer()
+    check.SetShape1(shape.wrapped)
+    check.ArgumentTypeMode, check.SmallEdgeMode, check.SelfInterMode = False, False, True
+    check.Perform()
+    return check.HasFaulty()
+
+
 def tidy(shape):
-    """Merge split coplanar faces, but only when doing so keeps the solid correct."""
+    """Merge split coplanar faces, but only when doing so keeps the solid correct. Returns (shape, history or None)."""
     before = volume(shape)
     try:
-        cleaned = shape.clean()
-        if cleaned.isValid() and cleaned.Solids() and abs(volume(cleaned) - before) <= 1e-6 * max(1, before):
-            return cleaned
+        cleaned, history = identity.merged(shape)
+        if valid(cleaned) and cleaned.Solids() and abs(volume(cleaned) - before) <= 1e-6 * max(1, before):
+            return cleaned, history
     except Exception:
         pass
-    return shape
+    return shape, None
 
 
-def write_brep(shape, path):
-    BRepTools.Write_s(shape.wrapped, str(path))
+class Trace:
+    """A shape on its way through one feature. It remembers where every face came from."""
+
+    def __init__(self, item):
+        self.shape, self.faces = item.shape, item.shape.Faces()
+        self.sources = [(item, [(i, i) for i in range(len(self.faces))])]
+
+    def _move(self, shape, step):
+        table = {}
+        for old, new in step:
+            table.setdefault(old, []).append(new)
+        self.sources = [(item, [(a, c) for a, b in pairs for c in table.get(b, ())]) for item, pairs in self.sources]
+        self.shape, self.faces = shape, shape.Faces()
+        return self
+
+    def boolean(self, operation, tool):
+        shape, history = identity.boolean(operation, self.shape, tool.shape)
+        places = identity.Places(shape.Faces())
+        theirs = (tool, identity.follow(history, tool.shape.Faces(), places))
+        self._move(shape, identity.follow(history, self.faces, places))
+        self.sources.append(theirs)
+        return self
+
+    def tidy(self):
+        shape, history = tidy(self.shape)
+        if history is None:
+            return self
+        return self._move(shape, identity.follow(history, self.faces, identity.Places(shape.Faces())))
+
+    def changed(self, history, shape):
+        """After a kernel operation on this shape that keeps a history."""
+        return self._move(shape, identity.follow(history, self.faces, identity.Places(shape.Faces())))
+
+    def repaired(self, shape):
+        """After a repair without a history. The faces are where they were."""
+        faces = shape.Faces()
+        return self._move(shape, identity.matched(self.faces, faces, [face_info(f) for f in faces]))
+
+    def heal(self):
+        shape = heal(self.shape)
+        same = len(shape.Faces()) == len(self.faces) and all(a.isSame(b) for a, b in zip(shape.Faces(), self.faces))
+        return self._move(shape, [(i, i) for i in range(len(self.faces))]) if same else self.repaired(shape)
 
 
-def read_brep(path):
-    shape = TopoDS_Shape()
-    if not BRepTools.Read_s(shape, str(path), BRep_Builder()):
-        raise FeatureError("A saved shape could not be read.")
-    return cq.Shape.cast(shape)
+class Born:
+    """Names for the faces that one step made. Two origins with one name are no name at all."""
+
+    def __init__(self, feature):
+        self.feature, self.words, self.names = feature, set(), {}
+
+    def add(self, word, faces):
+        if not word or not faces:
+            return
+        name = identity.short(f"{self.feature}/{word}")
+        if name in self.words:
+            self.names = {i: n for i, n in self.names.items() if n != name}
+            return
+        self.words.add(name)
+        for index in faces:
+            self.names.setdefault(index, name)
+
+
+def edge_word(body, index):
+    """A name for an edge from the faces that meet there, or None when only its position tells it apart."""
+    ref = describe(body, "edge", index)
+    return None if "at" in ref else "e" + digest({k: ref[k] for k in ("meets", "ends") if k in ref})[:14]
 
 
 class Frame:
@@ -114,18 +212,35 @@ class Frame:
     def location(self):
         return cq.Plane(origin=self.o, xDir=self.x, normal=self.n).location
 
+    @property
+    def matrix(self):
+        return cq.Matrix(self.location.wrapped.Transformation())
+
 
 BASE_PLANES = {"XY": (0, 0, 1), "XZ": (0, -1, 0), "YZ": (1, 0, 0)}
 
 
+class Unfinished(Exception):
+    """The time is nearly over. The finished steps are saved, so the next run continues from here."""
+
+    def __init__(self, done, total):
+        super().__init__(f"{done} of {total} steps are ready.")
+        self.done, self.total = done, total
+
+
 class Engine:
-    def __init__(self, model, files=None, cache=None, progress=None):
+    def __init__(self, model, files=None, cache=None, progress=None, until=None):
+        """until: stop before the next step when time.perf_counter() has passed this. Needs a cache to continue from."""
         self.model, self.files = model, Path(files) if files else None
-        self.cache = Path(cache) if cache else None
-        self.progress = progress or (lambda text: None)
-        self.values, self.bodies, self.sketches, self.tools, self.keys = {}, {}, {}, {}, {}
-        self.report, self.flats, self.extra = [], {}, {}
-        self.metadata = {}
+        self.steps = Steps(cache) if cache else None
+        self.progress, self.until = progress or (lambda text: None), until
+        self.redo, self.redone, self.values, self.further = set(), set(), {}, False
+        self.empty()
+
+    def empty(self):
+        self.bodies, self.sketches, self.tools, self.keys = Shelf(), Shelf(), {}, {}
+        self.report, self.flats, self.extra, self.metadata = [], {}, {}, {}
+        self.unsaved = {}  # seconds of work in each body since its shape was last saved
 
     # ---- values -----------------------------------------------------------
     def number(self, value, label="value"):
@@ -255,25 +370,40 @@ class Engine:
                     found.append(index)
         return [item.edges[i][0] for i in found]
 
-    def apply(self, feature, tool, operation, body_name, previous=()):
+    def key(self, feature, path, index, count):
+        """The permanent number of an item in a list. The API keeps it when the list changes; an old design counts from 1."""
+        kept = (feature.get("keys") or {}).get(path)
+        if not kept:
+            return str(index + 1)
+        ids = kept.get("ids", [])
+        return str(ids[index]) if len(ids) == count else None
+
+    def apply(self, feature, tool, operation, body_name):
         """Boolean with a proof that it did something."""
         fid = feature["id"]
-        tool = heal(tool)
-        size = volume(tool)
+        raw = Trace(tool if isinstance(tool, Named) else Named(tool))
+        repaired = not valid(raw.shape)
+        made = raw.heal()
+        self.prove(made.shape, repaired)
+        tool = Named(made.shape, *self._names(made))
+        size = volume(tool.shape)
         if size <= 0:
             raise FeatureError("This shape has no volume.")
         if operation == "new" or operation == "join" and not self.bodies:
-            self.bodies[fid] = Body.after(tidy(tool), previous, fid)
+            trace = Trace(tool).tidy()
+            self.prove(trace.shape, False)
+            self.bodies[fid] = Body.carried(trace.shape, fid, trace.sources)
+            self.check_walls(self.bodies[fid])
             self.tools[fid] = [(tool, "new", fid)]
             return fid, size
         name = self.target(body_name)
         base = self.bodies[name]
         before = volume(base.shape)
-        result = {"join": base.shape.fuse, "cut": base.shape.cut, "intersect": base.shape.intersect}[operation](tool)
-        if not result.Solids():
+        trace = Trace(base).boolean(operation, tool)
+        if not trace.shape.Solids():
             raise FeatureError("Nothing of the body is left after this feature.")
-        result = tidy(result)
-        change = volume(result) - before
+        trace.tidy()
+        change = volume(trace.shape) - before
         limit = 1e-7 * max(before, 1.0)
         if operation == "join":
             if change <= limit:
@@ -287,18 +417,77 @@ class Engine:
                 raise FeatureError("The cut removed more than the cutting shape, so the result is wrong.")
         elif change > limit:
             raise FeatureError("The intersection is larger than the body, so the result is wrong.")
-        self.replace(name, result, fid)
+        self.replace(name, trace, fid)
         self.tools[fid] = [*self.tools.get(fid, []), (tool, operation, name)]
         return name, change
 
-    def replace(self, name, shape, feature):
-        if not shape.isValid():
-            shape = heal(shape)
-            if not shape.isValid():
-                raise FeatureError("The result is not a valid solid.")
-        before = len(self.bodies[name].shape.Solids())
-        self.bodies[name] = Body.after(shape, [self.bodies[name]], feature)
-        after = len(shape.Solids())
+    @staticmethod
+    def _names(trace):
+        """Names and makers of a repaired tool."""
+        (item, pairs), names = trace.sources[0], [[] for _ in trace.faces]
+        owners = [None] * len(names) if item.owners is not None else None
+        for old, new in pairs:
+            names[new] += [n for n in item.names[old] if n not in names[new]]
+            if owners is not None:
+                owners[new] = owners[new] or item.owners[old]
+        return names, owners
+
+    def refuse(self, text, advice, supplier):
+        """Our own shape must be right. A supplier's part cannot be redesigned here, so it stays, with a warning."""
+        if self._kind != "import":
+            raise FeatureError(f"{text} {advice}")
+        if text not in " ".join(self._warnings):
+            self.warn(f"In this file: {text} {supplier}")
+
+    def prove(self, shape, repaired):
+        """Refuse a broken solid. The volume, weight and strength of one are random numbers."""
+        if not valid(shape):
+            fault = "is broken: its faces do not close to one correct solid"
+        elif repaired and cuts_itself(shape):
+            fault = "cuts through itself"
+        else:
+            return
+        self.refuse(f"This shape {fault}. Its volume and strength cannot be trusted.",
+                    "Build it from simpler steps, or keep the pieces as separate bodies.", "Ask the supplier for a better file.")
+
+    def check_walls(self, body, known=None):
+        """Every wall has a thickness, and the faces meet where they should."""
+        def at(place):
+            return "[" + ", ".join(f"{round(v, 3) + 0.0:g}" for v in place) + "]"
+        if self._kind in ("code", "import") and len(body.shape.Solids()) > 1:  # other steps join what touches
+            place, finished = crossing(body.shape)
+            if place:
+                self.refuse(f"Loose pieces of this body run into each other near {at(place)}, so the shared volume would be counted twice.",
+                            "Join them with union, or make each piece its own body.", "The weight and strength are not right.")
+            elif not finished:
+                self.warn("Not all loose pieces of this body could be tested for overlap.")
+        line = bare_line(body.shape)
+        close, finished = (None, True) if line else thinnest(body, known)
+        if line or close and close[0] < NOTHING:
+            self.refuse(f"The wall has no thickness at {at(line or close[1])}: faces touch there without material between them.",
+                        "Move or resize something a little, so that they overlap or stay apart.", "It cannot be made like this.")
+        elif close:
+            self.warn(f"Two faces are only {close[0]:.2g} mm apart at {at(close[1])}. Is this thin wall or gap wanted?")
+        if not finished:
+            self.warn("Not every wall of this step could be checked for its thickness.")
+        loose = looseness(body.shape)
+        if loose > LOOSE:
+            text = f"The faces of this shape meet only to within {loose:.2g} mm."
+            if loose > 10 * LOOSE:
+                self.refuse(text, "This is not precise enough. Build the shape in simpler steps.", "Sizes near those places are not exact.")
+            else:
+                self.warn(f"{text} Sizes near those places are not exact.")
+
+    def replace(self, name, trace, feature, born=None):
+        if not valid(trace.shape):
+            trace.heal()
+            born = None  # the numbers of the new faces no longer hold
+            self.prove(trace.shape, True)
+        old = self.bodies[name]
+        before = len(old.shape.Solids())
+        self.bodies[name] = Body.carried(trace.shape, feature, trace.sources, known=[old], born=born)
+        self.check_walls(self.bodies[name], old)
+        after = len(trace.shape.Solids())
         if after > before:
             self.warn(f"The body is now in {after} separate pieces.")
 
@@ -312,6 +501,42 @@ class Engine:
         if len(set(ids)) != len(ids):
             raise FeatureError("Two features have the same id.")
         self.values = formulas.solve_parameters(self.model.get("parameters", []))
+        _measured.clear()
+        _valid.clear()
+        while True:
+            try:
+                self.empty()
+                self.run_all(features, stop_after)
+                self.bodies = dict(self.bodies.items())  # the shapes that the report needs are read here
+                self.store_last()
+                return self
+            except Gone as gone:
+                self.make_again(gone.feature)
+            except Unfinished:
+                self.store_last()
+                raise
+
+    @property
+    def worked(self):
+        """True when this run finished a step that was never finished before, and saved it."""
+        return bool(self.steps) and self.further
+
+    def make_again(self, fid):
+        """A shape of this step is needed but was not kept. Make it from the nearest earlier step that has its shapes."""
+        if fid in self.redone:
+            self.steps = None  # what was just saved cannot be read, so work without saved steps
+            return
+        names, order = set((self.steps.record(self.keys[fid]) or {}).get("bodies", [])), [entry["id"] for entry in self.report]
+        self.redo.add(fid)
+        for earlier in reversed(order[:order.index(fid)] if fid in order else order):
+            key = self.keys.get(earlier)
+            made = names & set((key and self.steps.record(key) or {}).get("bodies", []))
+            missing = {name for name in made if not self.steps.has(key, name)}
+            names -= made - missing
+            if missing:
+                self.redo.add(earlier)
+
+    def run_all(self, features, stop_after):
         broken = {}
         for feature in features:
             fid, started, self._warnings = feature["id"], time.perf_counter(), []
@@ -320,8 +545,10 @@ class Engine:
                 self.report.append({**entry, "status": "suppressed"})
                 broken[fid] = "suppressed"
                 continue
+            if self.until and time.perf_counter() > self.until and self.worked:
+                raise Unfinished(len(self.report), len(features))
             self.progress(fid)
-            bodies = dict(self.bodies)
+            bodies = Shelf(self.bodies)
             try:
                 blocked = [d for d in self.needs(feature) if d in broken]
                 if blocked:
@@ -342,7 +569,6 @@ class Engine:
             self.report.append(entry)
             if fid == stop_after:
                 break
-        return self
 
     def needs(self, feature):
         inputs, found = feature.get("inputs", {}), set()
@@ -357,6 +583,7 @@ class Engine:
     def run(self, feature):
         inputs = self.resolve(feature)
         fid, kind = feature["id"], feature["type"]
+        self._kind = kind
         body_field = inputs.get("body")
         touched = [self.target(body_field)] if ("body" in inputs and inputs.get("operation") != "new" and self.bodies) \
             or kind in ("fillet", "chamfer") else []
@@ -373,72 +600,86 @@ class Engine:
         for profile in inputs.get("profiles") or []:
             if profile["kind"] == "dxf":
                 file_key = hashlib.sha256(self.file(profile["file"]).read_bytes()).hexdigest()
-        key = digest([ENGINE, cq.__version__, kind, fid, inputs, upstream, file_key,
+        key = digest([ENGINE, cq.__version__, kind, fid, inputs, feature.get("keys"), upstream, file_key,
                       {b: self.keys.get("body:" + b) for b in touched}])
         self.keys[fid] = key
-        before = {b: item for b, item in self.bodies.items()}
+        before = Shelf(self.bodies)
         hit = self.load(key, fid)
         if hit is None:
-            start = sum(volume(b.shape) for b in self.bodies.values())
+            start, clock = self.total(), time.perf_counter()
             extra = getattr(self, "do_" + kind)(feature, inputs) or {}
-            changed = [b for b in self.bodies if before.get(b) is not self.bodies[b]]
-            facts = {"volumeChange": sum(volume(b.shape) for b in self.bodies.values()) - start, **extra}
+            changed = [b for b in self.bodies if before.raw(b) is not self.bodies.raw(b)]
+            facts = {"volumeChange": self.total() - start, **extra}
             hit = {"facts": facts, "bodies": changed, "removed": [b for b in before if b not in self.bodies],
-                   "warnings": self._warnings}
+                   "warnings": self._warnings, "seconds": round(time.perf_counter() - clock, 3)}
             self.store(key, fid, hit)
             hit["cached"] = False
         for name in hit["bodies"]:
             self.keys["body:" + name] = digest([key, name])
         return {**hit["facts"], "cached": hit["cached"], "bodies": hit["bodies"]}
 
+    def total(self):
+        """Volume of everything. A saved body does not have to be read for it."""
+        return sum(item.size if isinstance(item, Later) else volume(item.shape) for item in map(self.bodies.raw, self.bodies))
+
     def store(self, key, fid, hit):
-        if not self.cache:
+        """The facts of every step are saved, and its shapes when much work has passed since the last saved ones.
+        A step that had to be made again because its shapes were missing always saves them, or it would be missing again."""
+        if not self.steps:
             return
-        folder = self.cache / key[:2] / key
-        if folder.exists():
-            return
-        draft = folder.with_name(folder.name + ".tmp")
-        draft.mkdir(parents=True, exist_ok=True)
-        record = {**hit, "owners": {}, "tools": [], "flat": self.flats.get(fid), "metadata": self.metadata.get(fid)}
-        for i, name in enumerate(hit["bodies"]):
-            write_brep(self.bodies[name].shape, draft / f"body{i}.brep")
-            record["owners"][name] = self.bodies[name].owners
-        for i, (tool, operation, name) in enumerate(self.tools.get(fid, [])):
-            write_brep(tool, draft / f"tool{i}.brep")
-            record["tools"].append([operation, name])
+        tools, shapes, names = self.tools.get(fid, []), {}, {}
+        record = {**hit, "flat": self.flats.get(fid), "metadata": self.metadata.get(fid),
+                  "volumes": {name: volume(self.bodies[name].shape) for name in hit["bodies"]},
+                  "tools": [[operation, name] for _, operation, name in tools]}
+        for name in hit["bodies"]:
+            self.unsaved[name] = self.unsaved.get(name, 0) + hit["seconds"]
+        if fid in self.redo or hit["seconds"] >= OFTEN or any(self.unsaved[name] >= OFTEN for name in hit["bodies"]):
+            for i, name in enumerate(hit["bodies"]):
+                self.unsaved[name] = 0
+                shapes[f"body{i}.brep"], names[f"names{i}.json"] = self.bodies[name].shape, [self.bodies[name].owners, self.bodies[name].names]
+            for i, (tool, _, _) in enumerate(tools):
+                shapes[f"tool{i}.brep"], names[f"toolnames{i}.json"] = tool.shape, tool.names
+            if fid in self.sketches:
+                shapes["sketch.brep"] = self.sketches[fid][0]
         if fid in self.sketches:
-            face, frame = self.sketches[fid]
-            write_brep(face, draft / "sketch.brep")
-            record["frame"] = [frame.o, frame.n]
-        (draft / "record.json").write_text(json.dumps(record), encoding="utf-8")
+            _, frame, marks, regions = self.sketches[fid]
+            record.update(frame=[frame.o, frame.n], marks=marks, regions=regions)
+        new = self.steps.record(key) is None
+        self.save(key, record, shapes, names)
+        self.further = self.further or new and self.steps.record(key) is not None
+        self.redo.discard(fid)
+        if shapes:
+            self.redone.add(fid)
+
+    def save(self, key, record, shapes, names):
         try:
-            draft.rename(folder)
+            self.steps.write(key, record, shapes, names)
         except OSError:
-            pass  # another worker stored the same result first
+            pass  # a full disk only makes the next rebuild slower
+
+    def store_last(self):
+        """Whatever comes next starts from the finished bodies, so their shapes are always saved."""
+        for name, body in dict.items(self.bodies):
+            if isinstance(body, Later):
+                continue  # not touched in this run
+            key = next((self.keys[r["id"]] for r in reversed(self.report) if name in r.get("bodies", ())), None)
+            if self.steps and key and not self.steps.has(key, name) and (record := self.steps.record(key)):
+                index = record["bodies"].index(name)
+                self.save(key, record, {f"body{index}.brep": body.shape}, {f"names{index}.json": [body.owners, body.names]})
 
     def load(self, key, fid):
-        folder = self.cache / key[:2] / key if self.cache else None
-        if not folder or not (folder / "record.json").exists():
+        record = self.steps.record(key) if self.steps and fid not in self.redo else None
+        if record is None:
             return None
-        try:
-            record = json.loads((folder / "record.json").read_text(encoding="utf-8"))
-            loaded = {}
-            for i, name in enumerate(record["bodies"]):
-                shape, owners = read_brep(folder / f"body{i}.brep"), record["owners"][name]
-                body = Body(shape, owners)
-                if len(owners) != len(body.faces) or not shape.isValid():
-                    return None
-                loaded[name] = body
-            tools = [(read_brep(folder / f"tool{i}.brep"), op, name) for i, (op, name) in enumerate(record["tools"])]
-            if record.get("frame"):
-                self.sketches[fid] = (read_brep(folder / "sketch.brep"), Frame(*record["frame"]))
-        except (OSError, ValueError, KeyError):
-            return None  # a damaged cache entry is only a slower rebuild
+        steps = self.steps
         for name in record["removed"]:
             self.bodies.pop(name, None)
-        self.bodies.update(loaded)
-        if tools:
-            self.tools[fid] = tools
+        for i, name in enumerate(record["bodies"]):
+            self.bodies[name] = Later(lambda i=i: steps.body(key, fid, i), record["volumes"][name])
+        if record["tools"]:
+            self.tools[fid] = [(Later(lambda i=i: steps.tool(key, fid, i)), operation, name) for i, (operation, name) in enumerate(record["tools"])]
+        if record.get("frame"):
+            self.sketches[fid] = Later(lambda: (steps.shape(key, fid, "sketch.brep"), Frame(*record["frame"]), record["marks"], record["regions"]))
         if record.get("flat"):
             self.flats[fid] = record["flat"]
         if record.get("metadata"):
@@ -490,10 +731,16 @@ class Engine:
             frame = Frame((0, 0, 0), BASE_PLANES[p["plane"]])
         if p["offset"]:
             frame = Frame(frame.at(0, 0, p["offset"]).toTuple(), frame.n)
-        wires, freedom = [], 0
-        for profile in p["profiles"]:
-            made, free = self.wires(profile)
-            wires += made
+        wires, freedom, marks, seen = [], 0, [], set()
+        for number, profile in enumerate(p["profiles"]):
+            word = str(profile.get("id") or number + 1).replace(".", "_")
+            if word in seen:
+                raise FeatureError(f"Two shapes of this sketch have the id '{word}'.")
+            seen.add(word)
+            made, free = self.wires(profile, feature, word)
+            for wire, edges in made:
+                wires.append(wire)
+                marks += identity.marks_of([(f"{word}.{name}", edge) for name, edge in edges if name])
             freedom += free
         if not wires:
             raise FeatureError("Draw at least one closed shape.")
@@ -504,17 +751,39 @@ class Engine:
         if any(not f.isValid() or f.Area() < 1e-9 for f in faces):
             raise FeatureError("The sketch shapes cross each other or have no area.")
         flat = cq.Compound.makeCompound(faces)
-        self.sketches[feature["id"]] = (flat.moved(frame.location), frame)
+        lines, regions = Lines(marks), {}
+        for face in faces:
+            def shapes(wire):
+                return {name.split(".")[0] for name in map(lines.find, wire.Edges()) if name}
+            outside = shapes(face.outerWire())
+            if len(outside) == 1:
+                for word in outside.union(*(shapes(w) for w in face.innerWires())):
+                    regions.setdefault(word, next(iter(outside)))
+                    if word in outside:
+                        regions[word] = word
+        self.sketches[feature["id"]] = (flat.moved(frame.location), frame, marks, regions)
         if freedom:
             self.warn(f"The sketch can still move in {freedom} ways. Add dimensions to fix it fully.")
         return {"areaMm2": sum(f.Area() for f in faces), "freedom": freedom}
 
-    def wires(self, p):
+    def wires(self, p, feature, word):
+        """[(closed wire, [(name of a line, the line)])] and the freedom that is left."""
         kind, V = p["kind"], lambda x, y: cq.Vector(x, y, 0)
         Edge, Wire = cq.Edge, cq.Wire
 
-        def placed(wire):
-            return [wire.moved(cq.Location(cq.Vector(p["x"], p["y"], 0), cq.Vector(0, 0, 1), p.get("angle", 0)))]
+        def placed(wire, name=lambda number, edge: str(number + 1)):
+            at = cq.Location(cq.Vector(p["x"], p["y"], 0), cq.Vector(0, 0, 1), p.get("angle", 0))
+            return [(wire.moved(at), [(name(i, e), e.moved(at)) for i, e in enumerate(wire.Edges())])]
+
+        def side(number, edge):
+            """Names from where a line lies in the shape, so the order of drawing does not matter."""
+            m = edge.positionAt(0.5)
+            across, up = "" if abs(m.x) < 1e-9 else "right" if m.x > 0 else "left", "" if abs(m.y) < 1e-9 else "top" if m.y > 0 else "bottom"
+            return up + across
+
+        def numbered(field):
+            count = len(p[field])
+            return [self.key(feature, f"profiles/{word}/{field}", i, count) for i in range(count)]
 
         def positive(*names):
             for name in names:
@@ -529,7 +798,7 @@ class Engine:
                 if p["corner"] >= min(w, h):
                     raise FeatureError("The rectangle corner radius is too large.")
                 wire = wire.fillet2D(p["corner"], wire.Vertices())
-            return placed(wire), 0
+            return placed(wire, side), 0
         if kind == "circle":
             positive("diameter")
             return placed(Wire.makeCircle(p["diameter"] / 2, V(0, 0), cq.Vector(0, 0, 1))), 0
@@ -546,7 +815,7 @@ class Engine:
             r, s = p["width"] / 2, (p["length"] - p["width"]) / 2
             return placed(Wire.assembleEdges([
                 Edge.makeLine(V(-s, -r), V(s, -r)), Edge.makeThreePointArc(V(s, -r), V(s + r, 0), V(s, r)),
-                Edge.makeLine(V(s, r), V(-s, r)), Edge.makeThreePointArc(V(-s, r), V(-s - r, 0), V(-s, -r))])), 0
+                Edge.makeLine(V(s, r), V(-s, r)), Edge.makeThreePointArc(V(-s, r), V(-s - r, 0), V(-s, -r))]), side), 0
         if kind == "polygon":
             positive("diameter")
             n = int(round(p["sides"]))
@@ -554,14 +823,17 @@ class Engine:
                 raise FeatureError("A polygon needs 3 to 200 sides.")
             r = p["diameter"] / 2
             return placed(Wire.makePolygon([V(r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n))
-                                            for i in range(n)], close=True)), 0
+                                            for i in range(n)], close=True),
+                          lambda _, e: str(int(math.degrees(math.atan2(e.positionAt(0.5).y, e.positionAt(0.5).x)) % 360 * n / 360) + 1)), 0
         if kind == "polyline":
-            points = [V(*q) for q in p["points"]]
+            points, names = [V(*q) for q in p["points"]], numbered("points")
             if len(points) > 2 and (points[0] - points[-1]).Length < 1e-7:
                 points.pop()
             if len(points) < 3:
                 raise FeatureError("A polyline needs at least 3 points.")
-            return [Wire.makePolygon(points, close=True)], 0
+            lines = [(name, Edge.makeLine(a, b)) for name, a, b in zip(names, points, [*points[1:], points[0]])
+                     if (a - b).Length > 1e-9]
+            return [(Wire.makePolygon(points, close=True), lines)], 0
         if kind == "path":
             at, edges = V(*p["start"]), []
             first = at
@@ -576,12 +848,15 @@ class Engine:
                 at = to
             if (at - first).Length > 1e-7:
                 edges.append(Edge.makeLine(at, first))
-            return [Wire.assembleEdges(edges)], 0
+            return [(Wire.assembleEdges(edges), list(zip([*numbered("segments"), "close"], edges)))], 0
         if kind == "airfoil":
             return placed(airfoil(str(p["code"]), p["chord"])), 0
         if kind == "dxf":
             from interop import dxf_wires
-            return dxf_wires(self.file(p["file"]), p["layer"], p["scale"]), 0
+            path = self.file(p["file"])
+            mark = hashlib.sha256(path.read_bytes()).hexdigest()[:8]  # another file has other lines
+            return [(wire, [(f"{mark}-{i}-{j}", edge) for j, edge in enumerate(wire.Edges())])
+                    for i, wire in enumerate(dxf_wires(path, p["layer"], p["scale"]))], 0
         return self.constrained(p)
 
     def constrained(self, p):
@@ -610,13 +885,22 @@ class Engine:
                         edges.append(cq.Edge.makeCircle(r, c, cq.Vector(0, 0, 1)))
                 else:
                     raise FeatureError(f"The sketch loop uses '{name}', which does not exist.")
-            wires.append(cq.Wire.assembleEdges(edges))
+            wires.append((cq.Wire.assembleEdges(edges), list(zip(loop, edges))))
         return wires, solved["freedom"]
 
     def sketch(self, name):
         if name not in self.sketches:
             raise FeatureError(f"'{name}' is not a finished sketch.")
         return self.sketches[name]
+
+    def grown(self, feature, solids, sketch, shift=None):
+        """Name solids that grew from a sketch, one side face for each sketch line."""
+        _, frame, marks, regions = self.sketch(sketch)
+        shift = shift or cq.Vector(0, 0, 0)
+        offset = shift.toTuple()
+        lines = Lines([(name, (cq.Vector(*point).transform(frame.matrix) + shift).toTuple(), length) for name, point, length in marks])
+        plane = (tuple(o + d for o, d in zip(frame.o, offset)), frame.n)
+        return [identity.from_sketch(solid, feature["id"], lines, regions, plane) for solid in solids]
 
     def reach(self, frame):
         boxes = [b.shape.BoundingBox() for b in self.bodies.values()]
@@ -625,7 +909,7 @@ class Engine:
 
     # ---- solids -----------------------------------------------------------
     def do_extrude(self, feature, p):
-        flat, frame = self.sketch(p["sketch"])
+        flat, frame, *_ = self.sketch(p["sketch"])
         n = cq.Vector(*frame.n) * (-1 if p["reverse"] else 1)
         start = cq.Vector(0, 0, 0)
         length = p["distance"]
@@ -641,30 +925,32 @@ class Engine:
         elif p["distance2"]:
             start, length = n * (-p["distance2"]), length + p["distance2"]
         solids = [cq.Solid.extrudeLinear(face.moved(cq.Location(start)), n * length, p["taper"]) for face in flat.Faces()]
-        tool = solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
-        self.apply(feature, tool, p["operation"], p["body"])
+        self.apply(feature, bundle(self.grown(feature, solids, p["sketch"], start)), p["operation"], p["body"])
 
     def do_revolve(self, feature, p):
-        flat, frame = self.sketch(p["sketch"])
+        flat, frame, *_ = self.sketch(p["sketch"])
         if not 0 < abs(p["angle"]) <= 360:
             raise FeatureError("The angle must be between 0 and 360 degrees.")
         a, b = frame.at(*p["axis_start"]), frame.at(*p["axis_end"])
         solids = [cq.Solid.revolve(face, p["angle"], a, b) for face in flat.Faces()]
-        self.apply(feature, solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids), p["operation"], p["body"])
+        self.apply(feature, bundle(self.grown(feature, solids, p["sketch"])), p["operation"], p["body"])
 
     def do_sweep(self, feature, p):
-        flat, _ = self.sketch(p["sketch"])
+        flat, *_ = self.sketch(p["sketch"])
         points = [cq.Vector(*q) for q in p["path"]]
         if len(points) < 2:
             raise FeatureError("The path needs at least two points.")
+        parts = [self.key(feature, "path", i, len(points)) for i in range(len(points) - 1)]
         if p["smooth"]:
-            path = cq.Wire.assembleEdges([cq.Edge.makeSpline(points)])
+            path, parts = cq.Wire.assembleEdges([cq.Edge.makeSpline(points)]), ["1"]
         elif p["bend_radius"] and len(points) > 2:
-            path = cq.Wire.assembleEdges(rounded_path(points, p["bend_radius"]))
+            edges, parts = rounded_path(points, p["bend_radius"], parts)
+            path = cq.Wire.assembleEdges(edges)
         else:
             path = cq.Wire.makePolygon(points)
         solids = [cq.Solid.sweep(face.outerWire(), face.innerWires(), path, transitionMode="right") for face in flat.Faces()]
-        self.apply(feature, solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids), p["operation"], p["body"])
+        tools = [identity.along(tool, feature["id"], parts) for tool in self.grown(feature, solids, p["sketch"])]
+        self.apply(feature, bundle(tools), p["operation"], p["body"])
 
     def do_loft(self, feature, p):
         wires = []
@@ -675,7 +961,8 @@ class Engine:
             wires.append(faces[0].outerWire())
         if len(wires) < 2:
             raise FeatureError("A loft needs at least two sketches.")
-        self.apply(feature, cq.Solid.makeLoft(wires, p["ruled"]), p["operation"], p["body"])
+        tool = self.grown(feature, [cq.Solid.makeLoft(wires, p["ruled"])], p["sketches"][0])[0]
+        self.apply(feature, identity.along(tool, feature["id"], p["sketches"][:-1] if p["ruled"] else ["1"]), p["operation"], p["body"])
 
     def do_box(self, feature, p):
         for name in ("length", "width", "height"):
@@ -684,7 +971,8 @@ class Engine:
         x, y, z = p["position"]
         if p["centered"]:
             x, y = x - p["length"] / 2, y - p["width"] / 2
-        self.apply(feature, cq.Solid.makeBox(p["length"], p["width"], p["height"], cq.Vector(x, y, z)), p["operation"], p["body"])
+        tool = cq.Solid.makeBox(p["length"], p["width"], p["height"], cq.Vector(x, y, z))
+        self.apply(feature, by_rule(tool, feature["id"], identity.box_rule), p["operation"], p["body"])
 
     def do_cylinder(self, feature, p):
         at, n = cq.Vector(*p["position"]), cq.Vector(*p["direction"])
@@ -697,31 +985,35 @@ class Engine:
             if p["inner_diameter"] >= p["diameter"]:
                 raise FeatureError("The inner diameter must be smaller than the outside.")
             tool = tool.cut(cq.Solid.makeCylinder(p["inner_diameter"] / 2, p["height"], at, n))
-        self.apply(feature, tool, p["operation"], p["body"])
+        rule = identity.round_rule(p["position"], p["direction"], p["height"], p["inner_diameter"])
+        self.apply(feature, by_rule(tool, feature["id"], rule), p["operation"], p["body"])
 
     def do_sphere(self, feature, p):
         if p["diameter"] <= 0:
             raise FeatureError("Diameter must be more than zero.")
-        self.apply(feature, cq.Solid.makeSphere(p["diameter"] / 2, cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), -90, 90, 360)
-                   .moved(cq.Location(cq.Vector(*p["position"]))), p["operation"], p["body"])
+        ball = cq.Solid.makeSphere(p["diameter"] / 2, cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), -90, 90, 360)
+        self.apply(feature, by_rule(ball.moved(cq.Location(cq.Vector(*p["position"]))), feature["id"], lambda face: "ball"),
+                   p["operation"], p["body"])
 
     def do_torus(self, feature, p):
         if not 0 < p["section"] < p["diameter"]:
             raise FeatureError("The section must be more than zero and smaller than the ring.")
-        self.apply(feature, cq.Solid.makeTorus(p["diameter"] / 2, p["section"] / 2, cq.Vector(*p["position"]),
-                                               cq.Vector(*p["direction"])), p["operation"], p["body"])
+        ring = cq.Solid.makeTorus(p["diameter"] / 2, p["section"] / 2, cq.Vector(*p["position"]), cq.Vector(*p["direction"]))
+        self.apply(feature, by_rule(ring, feature["id"], lambda face: "ring"), p["operation"], p["body"])
 
     def do_gear(self, feature, p):
-        tool, facts = gear(p)
-        self.apply(feature, tool.moved(cq.Location(cq.Vector(*p["position"]), cq.Vector(0, 0, 1), p["rotation"])),
+        tool, facts, edges = gear(p)
+        named = flat_named(tool, feature["id"], edges, (0, 0, 1))
+        self.apply(feature, named.renamed(tool.moved(cq.Location(cq.Vector(*p["position"]), cq.Vector(0, 0, 1), p["rotation"])), ""),
                    p["operation"], p["body"])
         self.metadata[feature["id"]] = facts
         return facts
 
     def do_bent_sheet(self, feature, p):
-        tool, flat = bent_sheet(p)
-        x, y, z = p["position"]
-        self.apply(feature, tool.moved(cq.Location(cq.Vector(x, y, z))), p["operation"], p["body"])
+        count = len(p["segments"])
+        tool, flat, edges = bent_sheet(p, [self.key(feature, "segments", i, count) for i in range(count)])
+        named = flat_named(tool, feature["id"], edges, (0, 1, 0))
+        self.apply(feature, named.renamed(tool.moved(cq.Location(cq.Vector(*p["position"]))), ""), p["operation"], p["body"])
         self.flats[feature["id"]] = flat
         return {"flatLengthMm": flat["length"], "flatWidthMm": flat["width"]}
 
@@ -757,34 +1049,43 @@ class Engine:
                 if not hd or hd <= d:
                     raise FeatureError("Give a countersink diameter larger than the hole.")
                 tool = tool.fuse(cq.Solid.makeCone(hd / 2, 0, hd / 2, top, down))
-            tools.append(tool)
+            number = self.key(feature, "positions", len(tools), len(p["positions"]))
+            word = hole_word(top.toTuple(), down.toTuple(), d, depth, number)
+            tools.append(by_rule(tool, feature["id"], word))
         before = volume(self.bodies[name].shape)
         base = self.bodies[name].shape
-        for index, tool in enumerate(tools):
+        for index in range(len(tools)):
             wall = base.intersect(cq.Solid.makeCylinder(d / 2, min(depth, d / 2), frame.at(*p["positions"][index]), down))
             share = volume(wall) / (math.pi * d * d / 4 * min(depth, d / 2))
             if share < 1e-6:
                 raise FeatureError(f"Hole {index + 1} misses the part.")
             if share < 0.98 and p["style"] == "plain":
                 self.warn(f"Hole {index + 1} runs over an edge or another opening.")
-        self.apply(feature, tools[0] if len(tools) == 1 else cq.Compound.makeCompound(tools), "cut", name)
+        self.apply(feature, bundle(tools), "cut", name)
         facts = {"holes": len(tools), "diameterMm": d, "through": through, "depthMm": None if through else depth,
                  "thread": p["size"] if p["size"] != "custom" and p["fit"] == "tapped" else None,
                  "removedMm3": before - volume(self.bodies[name].shape)}
         self.metadata[feature["id"]] = facts
         return facts
 
-    def edge_treatment(self, feature, p, action, word):
+    def edge_treatment(self, feature, p, prepare, word, section):
+        """prepare(body, solid, edges) returns the kernel maker with all edges added.
+        section: more than the area this can take away or add in a cut across the edge."""
         name = self.target(p["body"])
         body = self.bodies[name]
         if len(body.shape.Solids()) > 1:
             raise FeatureError(f"This body is in several pieces, so {word} edges is not reliable.")
         edges = self.edges(name, p["edges"])
         try:
-            result = action(body.shape.Solids()[0], edges)
+            maker = prepare(body, body.shape.Solids()[0], edges)
+            length = sum(maker.Length(i) for i in range(1, maker.NbContours() + 1))  # with the edges that follow smoothly
+            maker.Build()
+            result = cq.Shape.cast(maker.Shape())
+            solids = result.Solids()
+            result = solids[0] if len(solids) == 1 else result
         except Exception:
             raise FeatureError(f"These edges cannot take this size. Try a smaller {word}.") from None
-        if not result.isValid():
+        if not valid(result):
             raise FeatureError(f"This {word} is too large here and gives a broken shape. Use a smaller size.")
         before, after = volume(body.shape), volume(result)
         box, grown = body.shape.BoundingBox(), result.BoundingBox()
@@ -792,18 +1093,47 @@ class Engine:
             raise FeatureError(f"The {word} changed nothing.")
         if grown.DiagonalLength > box.DiagonalLength * (1 + 1e-6) or after <= 0:
             raise FeatureError(f"The {word} made the part larger, so the result is wrong.")
-        self.replace(name, result, feature["id"])
+        if abs(after - before) > section * length:
+            raise FeatureError(f"The {word} changed far more than these edges, so the result is wrong.")
+        trace, born = Trace(body).changed(maker, result), Born(feature["id"])
+        places = identity.Places(trace.faces)
+        for index, (edge, _, _) in enumerate(body.edges):
+            faces = identity.made_from(maker, edge, places)
+            if faces:
+                born.add(edge_word(body, index), faces)
+        corners = {}
+        for number, face in enumerate(body.faces):
+            for vertex in face.Vertices():
+                corners.setdefault(vertex.hashCode(), [vertex, set()])[1].add(body.names[number][0])
+        for vertex, around in corners.values():
+            faces = identity.made_from(maker, vertex, places)
+            if faces:
+                born.add("v" + digest(sorted(around))[:14], faces)
+        self.replace(name, trace, feature["id"], born.names)
         return {"edges": len(edges)}
 
     def do_fillet(self, feature, p):
         if p["radius"] <= 0:
             raise FeatureError("Radius must be more than zero.")
-        return self.edge_treatment(feature, p, lambda s, e: s.fillet(p["radius"], e), "radius")
+
+        def prepare(body, solid, edges):
+            maker = BRepFilletAPI_MakeFillet(solid.wrapped)
+            for edge in edges:
+                maker.Add(p["radius"], edge.wrapped)
+            return maker
+        return self.edge_treatment(feature, p, prepare, "radius", 10 * p["radius"] ** 2)
 
     def do_chamfer(self, feature, p):
         if p["distance"] <= 0:
             raise FeatureError("Distance must be more than zero.")
-        return self.edge_treatment(feature, p, lambda s, e: s.chamfer(p["distance"], p["distance2"], e), "chamfer")
+
+        def prepare(body, solid, edges):
+            maker = BRepFilletAPI_MakeChamfer(solid.wrapped)
+            for edge in edges:
+                face = next(body.faces[near[0]] for e, near, _ in body.edges if e.isSame(edge))
+                maker.Add(p["distance"], p["distance2"] or p["distance"], edge.wrapped, TopoDS.Face_s(face.wrapped))
+            return maker
+        return self.edge_treatment(feature, p, prepare, "chamfer", p["distance"] * (p["distance2"] or p["distance"]))
 
     def do_shell(self, feature, p):
         name = self.target(p["body"])
@@ -811,15 +1141,25 @@ class Engine:
         t = p["thickness"]
         if t <= 0:
             raise FeatureError("Wall thickness must be more than zero.")
-        opened = [body.faces[i] for i in self.faces(name, p["open_faces"])] if p["open_faces"] else []
+        if len(body.shape.Solids()) > 1:
+            raise FeatureError("This body is in several pieces. Join them, or make each piece its own body, before hollowing it.")
+        opened = self.faces(name, p["open_faces"]) if p["open_faces"] else []
         solid = body.shape.Solids()[0]
         try:
+            maker, gone = BRepOffsetAPI_MakeThickSolid(), TopTools_ListOfShape()
+            for index in opened:
+                gone.Append(body.faces[index].wrapped)
+            maker.MakeThickSolidByJoin(solid.wrapped, gone, -t, 1e-4, Intersection=True, Join=GeomAbs_JoinType.GeomAbs_Intersection)
+            maker.Build()
+            raw = cq.Shape.cast(maker.Shape())
             if opened:
-                result = solid.hollow(opened, -t, 1e-4, "intersection")
-            else:
-                inner = solid.hollow([], -t, 1e-4, "intersection")
-                result = inner if volume(inner) < volume(solid) * (1 - 1e-9) else solid.cut(inner)
-            result = heal(result)
+                result = heal(raw)
+            else:  # the kernel returns only the inside skin
+                skin = raw.Shells()[0]
+                inner = cq.Shape.cast(BRepBuilderAPI_MakeSolid(solid.Shells()[0].wrapped, skin.wrapped).Shape()).fix()
+                if not volume(inner) < volume(solid) * (1 - 1e-9):
+                    inner = solid.cut(inner)
+                result = heal(inner)
         except Exception:
             raise FeatureError("This wall thickness does not fit the shape. Try a thinner wall.") from None
         before, after = volume(body.shape), volume(result)
@@ -829,15 +1169,35 @@ class Engine:
             raise FeatureError("The shell removed no material, so the inside was not made.")
         if after > area * t * 1.5:
             raise FeatureError("The wall is much thicker than asked, so the result is wrong.")
-        self.replace(name, result, feature["id"])
+        trace, born = Trace(body).repaired(result), Born(feature["id"])
+        infos = [face_info(f) for f in trace.faces]
+        raw_faces = raw.Faces()
+        places, final = identity.Places(raw_faces), {}
+        for old, new in identity.matched(raw_faces, trace.faces, infos):
+            final.setdefault(old, []).append(new)
+        kept = {new for _, new in trace.sources[0][1]}
+        for index, face in enumerate(body.faces):
+            made = [n for i in identity.made_from(maker, face, places) for n in final.get(i, ()) if n not in kept]
+            born.add("in." + body.names[index][0], made)
+        # What is left of an opened face is the rim around the opening. It is still that face.
+        rims = {}
+        for index in opened:
+            rims.setdefault(body.infos[index]["signature"], []).append(index)
+        for new, info in enumerate(infos):
+            source = rims.get(info["signature"], ()) if info["signature"] else ()
+            if new not in kept and new not in born.names and len(source) == 1:
+                trace.sources[0][1].append((source[0], new))
+        self.replace(name, trace, feature["id"], born.names)
 
     def do_draft(self, feature, p):
         name = self.target(p["body"])
         body = self.bodies[name]
         frame, _ = self.face_frame(name, p["neutral_face"], "center")
-        from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
-        maker = BRepOffsetAPI_DraftAngle(body.shape.wrapped)
-        for index in self.faces(name, p["faces"]):
+        maker, picked, most = BRepOffsetAPI_DraftAngle(body.shape.wrapped), self.faces(name, p["faces"]), 0
+        for index in picked:
+            box = body.infos[index]["box"]
+            tall = max(abs(dot([box[i + 3 * bool(k >> i & 1)] - frame.o[i] for i in range(3)], frame.n)) for k in range(8))
+            most += body.infos[index]["area"] * tall * math.tan(math.radians(abs(p["angle"])))
             maker.Add(body.faces[index].wrapped, gp_Dir(*frame.n), math.radians(p["angle"]),
                       gp_Pln(gp_Pnt(*frame.o), gp_Dir(*frame.n)))
             if not maker.AddDone():
@@ -845,10 +1205,12 @@ class Engine:
         maker.Build()
         if not maker.IsDone():
             raise FeatureError("This draft angle does not fit the shape.")
-        result = heal(cq.Shape.cast(maker.Shape()))
-        if abs(volume(result) - volume(body.shape)) < 1e-9 * volume(body.shape):
+        trace = Trace(body).changed(maker, cq.Shape.cast(maker.Shape())).heal()
+        if abs(volume(trace.shape) - volume(body.shape)) < 1e-9 * volume(body.shape):
             raise FeatureError("The draft changed nothing.")
-        self.replace(name, result, feature["id"])
+        if abs(volume(trace.shape) - volume(body.shape)) > 1.5 * most:
+            raise FeatureError("The draft changed far more than these faces, so the result is wrong.")
+        self.replace(name, trace, feature["id"])
 
     # ---- direct edits -----------------------------------------------------
     def do_push_pull(self, feature, p):
@@ -856,9 +1218,15 @@ class Engine:
         frame, index = self.face_frame(name, p["face"], "center")
         if abs(p["distance"]) < 1e-9:
             raise FeatureError("Distance cannot be zero.")
-        face = self.bodies[name].faces[index]
+        body = self.bodies[name]
+        face = body.faces[index]
         tool = cq.Solid.extrudeLinear(face, cq.Vector(*frame.n) * p["distance"])
-        self.apply(feature, heal(tool), "join" if p["distance"] > 0 else "cut", name)
+        around = [(edge_word(body, i), edge) for i, (edge, near, _) in enumerate(body.edges) if index in near]
+        named = flat_named(tool, feature["id"], [(f"{word}.", edge) for word, edge in around if word], frame.n, frame.o)
+        end = f"{feature['id']}/end.all"
+        # The face only moved, so it stays the same face.
+        named.names = [list(body.names[index]) if names == [end] else names for names in named.names]
+        self.apply(feature, named, "join" if p["distance"] > 0 else "cut", name)
 
     def defeature(self, shape, faces):
         maker = BRepAlgoAPI_Defeaturing()
@@ -871,13 +1239,15 @@ class Engine:
         result = heal(cq.Shape.cast(maker.Shape()))
         if len(result.Faces()) >= len(shape.Faces()):
             raise FeatureError("These faces could not be removed. Choose the whole hole, round or pocket.")
-        return result
+        return maker, result
 
     def do_remove_faces(self, feature, p):
         name = self.target(p["body"])
         body = self.bodies[name]
         picked = self.faces(name, p["faces"])
-        self.replace(name, tidy(self.defeature(body.shape, [body.faces[i] for i in picked])), feature["id"])
+        maker, _ = self.defeature(body.shape, [body.faces[i] for i in picked])
+        trace = Trace(body).changed(maker, cq.Shape.cast(maker.Shape())).heal().tidy()
+        self.replace(name, trace, feature["id"])
         return {"facesRemoved": len(picked)}
 
     def do_resize_hole(self, feature, p):
@@ -891,7 +1261,7 @@ class Engine:
             if info["kind"] != "cylinder" or not hollow(body.faces[index], info):
                 raise FeatureError("Choose only round hole walls.")
             groups.setdefault(info["signature"], []).append(index)
-        shape = body.shape
+        trace = Trace(body)
         for faces in groups.values():
             info = body.infos[faces[0]]
             axis = info["axis"]
@@ -903,13 +1273,16 @@ class Engine:
             start = cq.Vector(*(o + low * a for o, a in zip(info["origin"], axis)))
             if abs(d / 2 - info["radius"]) < 1e-9:
                 raise FeatureError("The hole already has this diameter.")
-            if d / 2 < info["radius"]:
-                ring = cq.Solid.makeCylinder(info["radius"], high - low, start, cq.Vector(*axis)).cut(
-                    cq.Solid.makeCylinder(d / 2, high - low, start, cq.Vector(*axis)))
-                shape = shape.fuse(ring)
-            else:
-                shape = shape.cut(cq.Solid.makeCylinder(d / 2, high - low, start, cq.Vector(*axis)))
-        self.replace(name, tidy(heal(shape)), feature["id"])
+            smaller = d / 2 < info["radius"]
+            tool = cq.Solid.makeCylinder(d / 2, high - low, start, cq.Vector(*axis))
+            if smaller:
+                tool = cq.Solid.makeCylinder(info["radius"], high - low, start, cq.Vector(*axis)).cut(tool)
+            # The wall of the new size is still the wall of the same hole.
+            same = [n for index in faces for n in body.names[index]]
+            names = [list(dict.fromkeys(same)) if f_.geomType() == "CYLINDER" and abs(face_info(f_)["radius"] - d / 2) < 1e-6 else []
+                     for f_ in tool.Faces()]
+            trace.boolean("join" if smaller else "cut", Named(tool, names))
+        self.replace(name, trace.heal().tidy(), feature["id"])
         return {"holes": len(groups), "diameterMm": d}
 
     # ---- patterns ---------------------------------------------------------
@@ -918,10 +1291,10 @@ class Engine:
         shape = self.bodies[body].shape
         box, count = shape.BoundingBox(), 0
         for copy in copies:
-            b = copy.BoundingBox()
+            b = copy.shape.BoundingBox()
             apart = (b.xmin >= box.xmax or b.xmax <= box.xmin or b.ymin >= box.ymax or b.ymax <= box.ymin
                      or b.zmin >= box.zmax or b.zmax <= box.zmin)
-            count += apart or (len(copies) <= 40 and shape.distance(copy) > 1e-6)
+            count += apart or (len(copies) <= 40 and shape.distance(copy.shape) > 1e-6)
         return count
 
     def repeat(self, feature, names, moves):
@@ -934,17 +1307,18 @@ class Engine:
             if name not in self.tools:
                 raise FeatureError(f"'{name}' cannot be repeated. Repeat solids, cuts or holes, then round the edges.")
             for tool, operation, body in list(self.tools[name]):
-                copies = [cq.Shape.cast(move(tool)) for move in moves]
+                tool = tool.get() if isinstance(tool, Later) else tool
+                copies = [tool.renamed(cq.Shape.cast(move(tool.shape)), f"@{feature['id']}.{number}") for number, move in moves]
                 if operation == "new":
                     for i, copy in enumerate(copies):
                         key = f"{feature['id']}_{len(self.bodies)}" if len(copies) * len(names) > 1 else feature["id"]
-                        self.bodies[key] = Body.after(copy, (), feature["id"])
+                        self.bodies[key] = Body.carried(copy.shape, feature["id"], Trace(copy).sources)
                     total += len(copies)
                     continue
                 before = volume(self.bodies[body].shape)
                 away = self.missed(copies, body) if operation == "cut" else 0
-                self.apply(feature, copies[0] if len(copies) == 1 else cq.Compound.makeCompound(copies), operation, body)
-                each = volume(tool)
+                self.apply(feature, bundle(copies), operation, body)
+                each = volume(tool.shape)
                 change = abs(volume(self.bodies[body].shape) - before)
                 if away:
                     self.warn(f"{away} of the {len(copies)} copies {'does' if away == 1 else 'do'} not touch the body and cut nothing. "
@@ -960,7 +1334,7 @@ class Engine:
             for i in range(max(1, p["count"])):
                 if i or j:
                     shift = [i * p["spacing"] * a + j * p["spacing2"] * b for a, b in zip(p["direction"], p["direction2"])]
-                    moves.append(lambda s, v=shift: s.moved(cq.Location(cq.Vector(*v))).wrapped)
+                    moves.append((f"{i}" if not j else f"{i}-{j}", lambda s, v=shift: s.moved(cq.Location(cq.Vector(*v))).wrapped))
         if p["count"] > 1 and not p["spacing"] or p["count2"] > 1 and not p["spacing2"]:
             raise FeatureError("Spacing cannot be zero.")
         return self.repeat(feature, p["features"], moves)
@@ -975,24 +1349,22 @@ class Engine:
             t.SetRotation(axis, math.radians(angle))
             return shape.moved(cq.Location(t)).wrapped
 
-        return self.repeat(feature, p["features"], [lambda s, a=i * step: turn(s, a) for i in range(1, p["count"])])
+        return self.repeat(feature, p["features"], [(i, lambda s, a=i * step: turn(s, a)) for i in range(1, p["count"])])
 
     def do_mirror(self, feature, p):
         n = BASE_PLANES[p["plane"]]
         base = cq.Vector(*(abs(c) * p["offset"] for c in n))
-        return self.repeat(feature, p["features"], [lambda s: s.mirror(cq.Vector(*n), base).wrapped])
+        return self.repeat(feature, p["features"], [("m", lambda s: s.mirror(cq.Vector(*n), base).wrapped)])
 
     # ---- bodies -----------------------------------------------------------
     def do_combine(self, feature, p):
         name, tools = self.target(p["body"]), p["tools"]
         if name in tools or any(t not in self.bodies for t in tools):
             raise FeatureError("Choose other existing bodies as tools.")
-        owners = [self.bodies[t] for t in tools]
         for tool in tools:
-            self.apply(feature, self.bodies[tool].shape, p["operation"], name)
+            other = self.bodies[tool]
+            self.apply(feature, Named(other.shape, other.names, other.owners), p["operation"], name)
         self.tools.pop(feature["id"], None)
-        self.bodies[name] = Body.after(self.bodies[name].shape, [Body(self.bodies[name].shape, [
-            o if o != feature["id"] else None for o in self.bodies[name].owners]), *owners], feature["id"])
         if not p["keep_tools"]:
             for tool in tools:
                 self.bodies.pop(tool)
@@ -1001,11 +1373,15 @@ class Engine:
         name = self.target(p["body"])
         body = self.bodies[name]
         moved = body.shape.moved(cq.Location(*p["position"], *p["rotation"]))
-        self.bodies[feature["id"] if p["copy"] else name] = Body(moved, list(body.owners))
+        names = body.names
+        if p["copy"]:
+            names = [[identity.short(f"{n}@{feature['id']}") for n in row] for row in names]
+        self.bodies[feature["id"] if p["copy"] else name] = Body(moved, list(body.owners), names)
 
     def do_import(self, feature, p):
         from interop import load_shape
-        shape, facts = load_shape(self.file(p["file"]))
+        path = self.file(p["file"])
+        shape, facts = load_shape(path)
         if p["scale"] != 1:
             if p["scale"] <= 0:
                 raise FeatureError("Scale must be more than zero.")
@@ -1013,12 +1389,18 @@ class Engine:
         solids = shape.Solids()
         if not solids:
             raise FeatureError("This file has surfaces but no closed solid. " + facts.get("advice", ""))
+        # Every face of the file gets a number once. Another file is another part, so its content is in the name.
+        mark, count, named = hashlib.sha256(path.read_bytes()).hexdigest()[:8], 0, []
+        for solid in solids:
+            size = len(solid.Faces())
+            named.append(Named(solid, [[f"{feature['id']}/{mark}.{count + i + 1}"] for i in range(size)]))
+            count += size
         if p["body_index"] is not None:
             if not 1 <= p["body_index"] <= len(solids):
                 raise FeatureError(f"This file has {len(solids)} solids; choose 1 to {len(solids)}.")
-            solids = [solids[p["body_index"] - 1]]
-        self.apply(feature, solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids), p["operation"], p["body"])
-        return {**facts, "solids": len(solids)}
+            named = [named[p["body_index"] - 1]]
+        self.apply(feature, bundle(named), p["operation"], p["body"])
+        return {**facts, "solids": len(named)}
 
     def do_code(self, feature, p):
         scope = {"cq": cq, "math": math, "__name__": "forma_custom_shape"}
@@ -1039,6 +1421,29 @@ class Engine:
         self.apply(feature, made, p["operation"], p["body"])
 
 
+def flat_named(solid, fid, edges, normal, point=(0, 0, 0)):
+    """Name a solid pushed out of one flat outline. edges: [(name, edge)]."""
+    marks = identity.marks_of([(name, edge) for name, edge in edges if name])
+    return identity.from_sketch(solid, fid, Lines(marks), {name.split(".")[0]: "all" for name, _, _ in marks}, (point, normal))
+
+
+def hole_word(top, down, diameter, depth, number):
+    """Names for the parts of one drilled hole."""
+    def rule(face):
+        if number is None:
+            return None
+        kind, middle = face.geomType(), face.Center().toTuple()
+        deep = sum((m - t) * d for m, t, d in zip(middle, top, down))
+        if kind == "CYLINDER":
+            return f"{number}.{'wall' if abs(face_info(face)['radius'] - diameter / 2) < 1e-6 else 'head'}"
+        if kind == "CONE":
+            return f"{number}.{'tip' if deep > depth - 1e-6 else 'sink'}"
+        if kind == "PLANE":
+            return f"{number}.{'top' if deep < 1e-6 else 'bottom' if deep > depth - 1e-6 else 'seat'}"
+        return None
+    return rule
+
+
 def _frames(exc):
     trace = exc.__traceback__
     while trace:
@@ -1046,9 +1451,10 @@ def _frames(exc):
         trace = trace.tb_next
 
 
-def rounded_path(points, radius):
-    edges, at = [], points[0]
-    for before, corner, after in zip(points, points[1:], points[2:]):
+def rounded_path(points, radius, names):
+    """The edges of the path, and a name for each: a straight part has the number of its first point."""
+    edges, words, at, start = [], [], points[0], 0
+    for number, (before, corner, after) in enumerate(zip(points, points[1:], points[2:]), 1):
         a, b = (before - corner).normalized(), (after - corner).normalized()
         half = a.getAngle(b) / 2
         if half > math.pi / 2 - 1e-6:
@@ -1060,9 +1466,10 @@ def rounded_path(points, radius):
         bisector = (a + b).normalized()
         middle = corner + bisector * (radius / math.sin(half) - radius)
         edges += [cq.Edge.makeLine(at, s), cq.Edge.makeThreePointArc(s, middle, e)]
-        at = e
+        words += [names[start], names[number] and names[number] + "bend"]
+        at, start = e, number
     edges.append(cq.Edge.makeLine(at, points[-1]))
-    return edges
+    return edges, [*words, names[start]]
 
 
 def airfoil(code, chord):
@@ -1121,24 +1528,29 @@ def gear(p):
     def at_(radius, angle):
         return cq.Vector(radius * math.cos(angle), radius * math.sin(angle), 0)
 
-    edges, pitch = [], 2 * math.pi / z
+    edges, words, pitch = [], [], 2 * math.pi / z
     for tooth in range(z):
         c = tooth * pitch
+        def add(word, edge):
+            edges.append(edge)
+            words.append((f"t{tooth + 1}.{word}", edge))
         right = [at_(q, c - flank(q)) for q in radii]
         left = [at_(q, c + flank(q)) for q in reversed(radii)]
         low = flank(start)
         if rf < rb:
-            edges.append(cq.Edge.makeLine(at_(rf, c - low), right[0]))
-        edges.append(cq.Edge.makeSpline(right))
-        edges.append(cq.Edge.makeThreePointArc(right[-1], at_(ra, c), left[0]))
-        edges.append(cq.Edge.makeSpline(left))
+            add("rightfoot", cq.Edge.makeLine(at_(rf, c - low), right[0]))
+        add("right", cq.Edge.makeSpline(right))
+        add("tip", cq.Edge.makeThreePointArc(right[-1], at_(ra, c), left[0]))
+        add("left", cq.Edge.makeSpline(left))
         if rf < rb:
-            edges.append(cq.Edge.makeLine(left[-1], at_(rf, c + low)))
+            add("leftfoot", cq.Edge.makeLine(left[-1], at_(rf, c + low)))
         a0, a1 = c + low, c + pitch - low
-        edges.append(cq.Edge.makeThreePointArc(at_(rf if rf < rb else start, a0), at_(rf, (a0 + a1) / 2) if rf < rb
+        add("root", cq.Edge.makeThreePointArc(at_(rf if rf < rb else start, a0), at_(rf, (a0 + a1) / 2) if rf < rb
                      else at_(rf, (a0 + a1) / 2), at_(rf if rf < rb else start, a1)))
     outer = cq.Wire.assembleEdges(edges)
     inner = [cq.Wire.makeCircle(p["bore"] / 2, cq.Vector(0, 0, 0), cq.Vector(0, 0, 1))] if p["bore"] else []
+    if inner:
+        words.append(("bore.wall", inner[0].Edges()[0]))
     up = cq.Vector(0, 0, p["width"])
     if beta:
         twist = math.degrees(p["width"] * math.tan(beta) / r)
@@ -1147,10 +1559,10 @@ def gear(p):
         solid = cq.Solid.extrudeLinear(outer, inner, up)
     contact = z >= 2 / math.sin(at) ** 2 * (1 - p["profile_shift"]) - 1e-9
     return solid, {"pitchDiameterMm": 2 * r, "outsideDiameterMm": 2 * ra, "rootDiameterMm": 2 * rf,
-                   "baseDiameterMm": 2 * rb, "undercutRisk": not contact}
+                   "baseDiameterMm": 2 * rb, "undercutRisk": not contact}, words
 
 
-def bent_sheet(p):
+def bent_sheet(p, names):
     t, r, w, k = p["thickness"], p["inside_radius"], p["width"], p["k_factor"]
     if t <= 0 or r < 0 or w <= 0 or not 0.2 <= k <= 0.5:
         raise FeatureError("Check the sheet: thickness and width above zero, K factor from 0.2 to 0.5.")
@@ -1197,15 +1609,20 @@ def bent_sheet(p):
             lines.append({"at": flat_at + allowance / 2, "start": flat_at, "end": flat_at + allowance,
                           "angle": bends[i], "radius": p["inside_radius"], "direction": "up" if sign > 0 else "down"})
             flat_at += allowance
-    for piece in pieces:
+    words = []
+    for number, piece in enumerate(pieces):
+        name = names[number // 2] and names[number // 2] + ("bend" if number % 2 else "")
         if piece[0] == "line":
             low.append(cq.Edge.makeLine(piece[1], piece[2]))
             high.append(cq.Edge.makeLine(piece[3], piece[4]))
         else:
             low.append(cq.Edge.makeThreePointArc(*piece[1:4]))
             high.append(cq.Edge.makeThreePointArc(*piece[4:7]))
-    edges = [*low, cq.Edge.makeLine(low[-1].endPoint(), high[-1].endPoint()), *high[::-1],
-             cq.Edge.makeLine(high[0].startPoint(), low[0].startPoint())]
+        if name:
+            words += [(f"{name}.lower", low[-1]), (f"{name}.upper", high[-1])]
+    ends = [cq.Edge.makeLine(low[-1].endPoint(), high[-1].endPoint()), cq.Edge.makeLine(high[0].startPoint(), low[0].startPoint())]
+    words += [("tail.last", ends[0]), ("tail.first", ends[1])]
+    edges = [*low, ends[0], *high[::-1], ends[1]]
     face = cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
     if not face.isValid():
         raise FeatureError("The sheet folds through itself.")
@@ -1213,7 +1630,7 @@ def bent_sheet(p):
     expected = w * t * (sum(straight) + sum(abs(math.radians(b)) * (r + t / 2) for b in bends))
     if abs(volume(solid) - expected) > 1e-5 * expected:
         raise FeatureError("The sheet folds through itself.")
-    return solid, {"length": flat_at, "width": w, "thickness": t, "kFactor": k, "bends": lines}
+    return solid, {"length": flat_at, "width": w, "thickness": t, "kFactor": k, "bends": lines}, words
 
 
 def material_of(settings):

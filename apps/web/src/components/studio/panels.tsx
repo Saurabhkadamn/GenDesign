@@ -5,7 +5,7 @@ import { ArrowUp, LoaderCircle } from 'lucide-react';
 import { PRODUCT } from '@/lib/brand';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { freshId, read, RefPicker, show } from './feature-form';
-import { round, type Catalog, type Changes, type Job, type Json, type Model, type Operation, type Pick, type Report, type Status, type StudioState, type Study, type StudyResult, type Support } from './types';
+import { round, type Catalog, type Changes, type Job, type Json, type Model, type Operation, type Pick, type Report, type Status, type StudioState, type Study, type StudyResult, type Support, type Verdict } from './types';
 
 type Send = (operations: Operation[], message: string, preview?: boolean) => void;
 const short = (n: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
@@ -253,6 +253,17 @@ export function FilesPanel({ state, catalog, exports, busy, onUpload, onUse, onE
   );
 }
 
+function VerdictNote({ verdict }: { verdict: Verdict }) {
+  const points = [...verdict.open, ...verdict.notes];
+  return (
+    <>
+      {!verdict.opened && <p className="st-draft"><strong>Draft.</strong> {verdict.why.length ? `Not opened by itself: ${verdict.why.join(' ')}` : 'Kept from the middle of a chat.'}</p>}
+      {verdict.opened && !points.length && <small className="st-muted">All checks of this version passed.</small>}
+      {points.length > 0 && <details><summary>{points.length === 1 ? '1 point to look at' : `${points.length} points to look at`}</summary><ul className="st-points">{points.map((p) => <li key={p}>{p}</li>)}</ul></details>}
+    </>
+  );
+}
+
 export function HistoryPanel({ state, busy, onOpen }: { state: StudioState; busy: boolean; onOpen: (n: number) => void }) {
   return (
     <div className="st-stack">
@@ -260,6 +271,7 @@ export function HistoryPanel({ state, busy, onOpen }: { state: StudioState; busy
         <section key={h.number} className={`st-box ${h.number === state.number ? 'st-current' : ''}`}>
           <div className="st-row"><h3>Version {h.number}</h3><small className="st-muted">{h.author === 'assistant' ? 'AI' : 'You'}, {new Date(h.created_at).toLocaleString()}</small></div>
           <p>{h.message}</p>
+          {h.verdict && <VerdictNote verdict={h.verdict} />}
           {h.changes && <details><summary>What changed</summary><ChangeList changes={h.changes} /></details>}
           {h.number === state.number ? <small>Open now</small> : <button className="subtle-btn" disabled={busy} onClick={() => onOpen(h.number)}>Open this version</button>}
         </section>

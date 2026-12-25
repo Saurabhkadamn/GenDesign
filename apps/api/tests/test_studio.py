@@ -4,12 +4,13 @@ import json
 import time
 from types import SimpleNamespace
 
+from fastapi import HTTPException
 import pytest
 
-from forma_api import db, models
-from forma_api.execution import ExecutionFailure
+from forma_api import db, models, workflows
+from forma_api.execution import ExecutionFailure, SandboxExpired, VercelExecutor, validate_command
 from forma_api.local_execution import FolderExecutor
-from forma_api.studio import agent, model as rules, service
+from forma_api.studio import agent, model as rules, service, spend
 from forma_api.tracing import sanitize
 
 BOX = {"id": "box", "type": "box", "inputs": {"length": 10, "width": 10, "height": 10}}
@@ -47,7 +48,7 @@ def test_a_wrong_sketch_shape_is_answered_with_the_right_form():
     def sketch(*shapes):
         return rules.apply(rules.empty(), [add({"id": "s", "type": "sketch", "name": "s", "inputs": {"profiles": list(shapes)}})])
     good = {"kind": "slot", "x": 0, "y": 0, "length": 30, "width": 9}
-    assert sketch(good)["features"][0]["inputs"]["profiles"] == [good]
+    assert sketch(good)["features"][0]["inputs"]["profiles"] == [{**good, "id": "1"}]
     for wrong in ({"type": "slot", "length": 30, "width": 9}, {"slot": {"length": 30}}, {"kind": ["slot"]}):
         with pytest.raises(rules.EditError, match='needs a kind, for example {"kind":"slot"'):
             sketch(wrong)
@@ -68,6 +69,9 @@ class Studio:
         monkeypatch.setattr(db, "rpc", self.rpc)
         monkeypatch.setattr(db, "one", self.one)
         monkeypatch.setattr(db, "rest", self.nothing)
+        monkeypatch.setattr(db, "storage", self.storage)
+        monkeypatch.setattr(db, "storage_bytes", self.stored)
+        self.shelf = {}  # private files
         monkeypatch.setattr(models, "configuration", self.configuration)
         monkeypatch.setattr(models, "turn", self.turn)
         monkeypatch.setattr(service, "run_cad", self.cad)
@@ -75,6 +79,18 @@ class Studio:
 
     async def nothing(self, *args, **kwargs):
         return []
+
+    async def storage(self, path, method="GET", content=None, body=None, **_):
+        if method == "DELETE":
+            for name in body["prefixes"]:
+                self.shelf.pop(name, None)
+        elif content is not None:
+            self.shelf[path.removeprefix("object/cad-private/")] = content
+
+    async def stored(self, path):
+        if path not in self.shelf:
+            raise HTTPException(503, "missing")
+        return self.shelf[path]
 
     async def configuration(self, role):
         return {"model_id": "test"}
@@ -124,7 +140,9 @@ async def test_chat_never_saves_a_failing_design(monkeypatch):
     stubborn = [[("finish", {"message": "Finished"})]] * 4
     s = Studio(monkeypatch, [[EDIT], *stubborn], [report(ok=False)])
     await service.drive("j")
-    assert s.finished["p_revision"] is None and "was not saved" in s.finished["p_reply"]
+    assert "not in the open design" in s.finished["p_reply"] and "model" not in s.finished["p_revision"]
+    kept, = s.finished["p_revision"]["drafts"]  # to look at or continue from, but it is never opened by itself
+    assert kept["model"]["features"] == [BOX] and kept["verdict"]["opened"] is False
 
 
 async def test_a_wrong_edit_goes_back_to_the_model(monkeypatch):
@@ -151,9 +169,60 @@ async def test_a_cut_off_answer_is_continued_and_not_taken_as_the_end(monkeypatc
 
 
 async def test_chat_stops_after_too_many_steps(monkeypatch):
+    monkeypatch.setattr(agent, "MAX_STEPS", 30)
     s = Studio(monkeypatch, [[("inspect_geometry", {"body": "x"})]] * 100, [])
     await service.drive("j")
     assert "too many steps" in s.finished["p_reply"] and len(s.saved) == agent.MAX_STEPS
+
+
+async def test_a_request_stops_at_its_budget_and_keeps_the_working_version(monkeypatch):
+    looks = [[("inspect_geometry", {"body": "x"})]] * 30
+    s = Studio(monkeypatch, [[EDIT], *looks], [report()])
+    asked, told = [], []
+
+    async def rest(table, *args, params=None, **kwargs):
+        return [{"usd": "0.30"}] * len(asked) if table == "ai_usage" and params["job_id"] == "eq.j" else []
+    whole = s.turn
+
+    async def turn(config, messages, *args, **kwargs):
+        asked.append(1)
+        told.append(sum("most of the budget" in str(m["content"]) for m in messages))
+        return await whole(config, messages, *args, **kwargs)
+    monkeypatch.setattr(db, "rest", rest)
+    monkeypatch.setattr(models, "turn", turn)
+    await service.drive("j")
+    assert len(asked) == 10 and told == [0] * 8 + [1, 1]  # $3 by default, told once at 80%
+    assert "limit for AI use" in s.finished["p_reply"] and "continue from here" in s.finished["p_reply"]
+    assert s.finished["p_status"] == "done" and s.finished["p_revision"]["model"]["features"] == [BOX]
+
+
+async def test_the_length_of_an_answer_follows_the_speed_of_the_model(monkeypatch):
+    assert [spend.longest_answer(speed) for speed in (None, 5, 60, 900)] == [16000, 4000, 12000, 32000]
+    s = Studio(monkeypatch, [], [])
+    clock, asked = [0.0], []
+    monkeypatch.setattr(spend.time, "monotonic", lambda: clock[0])
+
+    async def turn(config, messages, tools, max_tokens):
+        asked.append(max_tokens)
+        clock[0] += 100
+        calls = [{"id": "c", "name": "finish" if len(asked) == 3 else "inspect_geometry", "input": {"message": "Done", "body": "x"}}]
+        return {"calls": calls, "message": {"role": "assistant", "content": None}, "inputTokens": 10, "outputTokens": 4000}
+    monkeypatch.setattr(models, "turn", turn)
+    for _ in range(6):
+        await service.advance("j", "w")
+    assert asked == [16000, 8000, 8000] and s.finished["p_reply"] == "Done"
+
+
+async def test_a_job_that_never_ends_is_released(monkeypatch):
+    released = []
+
+    async def always(**_): return "next"
+    async def release(*, job_id): released.append(job_id)
+    monkeypatch.setattr(workflows, "advance_studio", always)
+    monkeypatch.setattr(workflows, "release_studio", release)
+    run = getattr(workflows.studio_workflow, "func", None) or getattr(workflows.studio_workflow, "__wrapped__", workflows.studio_workflow)
+    await run(job_id="j", worker="w")
+    assert released == ["j"]
 
 
 async def test_model_failure_is_told_to_the_user(monkeypatch):
@@ -427,3 +496,347 @@ async def test_a_machine_from_before_an_engine_update_is_not_used_again(monkeypa
     assert len(created) == 2 and design["sandbox"] == created[-1]
     assert staged == [(created[0], "forma-one"), (created[0], "forma-one"), (created[1], "forma-two")]
     assert all(len(name) < 64 for name in created)
+
+
+def holes(*places):
+    return {"id": "h", "type": "hole", "inputs": {"face": {"feature": "b", "normal": "+Z"}, "diameter": 4, "positions": [list(p) for p in places]}}
+
+
+@pytest.mark.parametrize("new,ids", [
+    ([(1, 1), (2, 2), (3, 3), (4, 4)], [1, 2, 3, 4]),  # one added at the end
+    ([(9, 9), (1, 1), (2, 2), (3, 3)], [4, 1, 2, 3]),  # one added in front
+    ([(1, 1), (3, 3)], [1, 3]),  # one removed
+    ([(3, 3), (1, 1), (2, 2)], [3, 1, 2]),  # another order
+    ([(1, 1), (2, 5), (3, 3)], [1, 2, 3]),  # one moved
+    ([(2, 2), (3, 3), (7, 7)], [2, 3, 4]),  # first removed and one added at the end: not the same hole
+    ([(1, 5), (3, 3)], [4, 3]),  # which of the first two is left? Not known, so it is a new one
+])
+def test_holes_keep_their_numbers_when_the_list_changes(new, ids):
+    model = rules.apply(rules.empty(), [add({"id": "b", "type": "box", "inputs": {"length": 50, "width": 50, "height": 5}}),
+                                        add(holes((1, 1), (2, 2), (3, 3)))])
+    changed = rules.apply(model, [{"op": "update_feature", "id": "h", "inputs": {"positions": [list(p) for p in new]}}])
+    assert changed["features"][1]["keys"]["positions"]["ids"] == ids
+    old = {**model, "features": [{k: v for k, v in f.items() if k != "keys"} for f in model["features"]]}  # saved before numbers existed
+    assert rules.apply(old, [{"op": "update_feature", "id": "h", "inputs": {"positions": [list(p) for p in new]}}]) == changed
+
+
+def test_a_number_is_never_used_again_and_cannot_be_sent_in():
+    model = rules.apply(rules.empty(), [add({"id": "b", "type": "box", "inputs": {"length": 50, "width": 50, "height": 5}}),
+                                        add({**holes((1, 1), (2, 2)), "keys": {"positions": {"ids": [7, 7], "next": 1}}})])
+    assert model["features"][1]["keys"] == {"positions": {"ids": [1, 2], "next": 3}}
+    for places, ids in (([(1, 1)], [1]), ([(1, 1), (8, 8)], [1, 3])):
+        model = rules.apply(model, [{"op": "update_feature", "id": "h", "inputs": {"positions": [list(p) for p in places]}}])
+        assert model["features"][1]["keys"]["positions"]["ids"] == ids
+    again = rules.apply(model, [{"op": "remove_feature", "id": "h"}, add(holes((8, 8)))])  # replaced in one step
+    assert again["features"][1]["keys"]["positions"]["ids"] == [3]
+    assert "keys" not in json.dumps(rules.for_reading(again))
+
+
+def test_sketch_shapes_and_corners_keep_their_ids():
+    def circle(x, d=5):
+        return {"kind": "circle", "x": x, "y": 0, "diameter": d}
+    def line(*points):
+        return {"kind": "polyline", "points": [list(p) for p in points]}
+    model = rules.apply(rules.empty(), [add({"id": "s", "type": "sketch", "inputs": {"profiles": [
+        circle(0), circle(20), line((0, 9), (9, 9), (9, 19))]}})])
+    def ids(m):
+        return [p["id"] for p in m["features"][0]["inputs"]["profiles"]]
+    assert ids(model) == ["1", "2", "3"]
+    changed = rules.apply(model, [{"op": "update_feature", "id": "s", "inputs": {"profiles": [
+        circle(40), circle(20), line((0, 9), (5, 5), (9, 9), (9, 19))]}}])
+    assert ids(changed) == ["1", "2", "3"]
+    assert changed["features"][0]["keys"]["profiles/3/points"]["ids"] == [1, 4, 2, 3]
+    fewer = rules.apply(changed, [{"op": "update_feature", "id": "s", "inputs": {"profiles": [circle(20)]}}])
+    more = rules.apply(fewer, [{"op": "update_feature", "id": "s", "inputs": {"profiles": [circle(20), circle(60)]}}])
+    assert ids(fewer) == ["2"] and ids(more) == ["2", "4"]
+    with pytest.raises(rules.EditError, match="same id"):
+        rules.apply(model, [{"op": "update_feature", "id": "s", "inputs": {"profiles": [{**circle(1), "id": "a"}, {**circle(9), "id": "a"}]}}])
+
+
+def test_a_feature_named_only_inside_a_face_id_is_still_in_use():
+    model = rules.apply(rules.empty(), [add({"id": "b", "type": "box", "inputs": {"length": 50, "width": 50, "height": 5}}), add(holes((1, 1))),
+                                        add({"id": "c", "type": "chamfer", "inputs": {"edges": [{"meets": ["b/z+", "h/1.wall@p.2"]}], "distance": 1}})])
+    assert rules.users_of(model, "h") == rules.users_of(model, "p") == ["c"]
+    assert rules.users_of(model, "h1") == rules.users_of(model, "wall") == []
+    with pytest.raises(rules.EditError, match="still used by c"):
+        rules.apply(model, [{"op": "remove_feature", "id": "h"}])
+
+
+# ---- a build machine can disappear at any moment ---------------------------
+class Machines:
+    """A cloud where the test decides when a machine dies."""
+
+    def __init__(self, monkeypatch, dies=(), seconds=240):
+        self.dies, self.created, self.lifetimes, self.runs, self.alive = list(dies), [], [], 0, set()
+        self.design = {"sandbox": None}
+        monkeypatch.setattr(service, "executor", lambda: self)
+        monkeypatch.setattr(service, "settings", lambda: SimpleNamespace(runtime_version="forma-one", executor="vercel", environment="test"))
+        monkeypatch.setattr(service, "cad_seconds", lambda: seconds)
+
+    def event(self, name, moment):
+        if self.dies and self.dies[0] == moment:
+            self.dies.pop(0)
+            self.alive.discard(name)
+            raise ConnectionError("the machine is gone")  # what the cloud's own library may raise
+        if name not in self.alive:
+            raise SandboxExpired("The build environment expired or stopped.")
+
+    async def create(self, name, lifetime=1800):
+        self.created.append(name), self.lifetimes.append(lifetime), self.alive.add(name)
+
+    async def stage(self, name, files): self.event(name, "stage")
+
+    async def execute(self, name, operation, timeout, path=""):
+        self.runs += 1
+        self.event(name, "execute")
+        return {"exitCode": 0}
+
+    async def read(self, name, filename):
+        self.event(name, "read" if filename == "studio-result.json" else "file")
+        return json.dumps({**report(), "files": [{"name": "preview.glb"}]}).encode()
+
+
+def real_jobs(monkeypatch, studio, machines):
+    """The job code with only the database, the AI and the cloud replaced."""
+    run, keep = RUN_CAD, KEEP
+    monkeypatch.setattr(service, "run_cad", run)
+    monkeypatch.setattr(service, "keep", keep)
+    before = studio.one
+
+    async def one(table, query, required=True):
+        return dict(machines.design) if table == "designs" and required else await before(table, query, required)
+
+    async def update(table, values, **where): machines.design.update(values)
+    async def storage(*args, **kwargs): return None
+    monkeypatch.setattr(db, "one", one)
+    monkeypatch.setattr(db, "update", update)
+    monkeypatch.setattr(db, "storage", storage)
+
+
+RUN_CAD, KEEP = service.run_cad, service.keep
+
+
+@pytest.mark.parametrize("dies", [["stage"], ["execute"], ["read"], ["file"], ["execute", "execute"], ["stage", "file"]])
+async def test_a_lost_machine_is_replaced_and_the_work_is_saved_once(monkeypatch, dies):
+    studio = Studio(monkeypatch, [[EDIT], [("finish", {"message": "Made a box"})]], [])
+    machines = Machines(monkeypatch, dies)
+    real_jobs(monkeypatch, studio, machines)
+    for _ in range(12):
+        if await service.advance("j", "w") == "done":
+            break
+    assert studio.finished["p_status"] == "done" and studio.finished["p_reply"] == "Made a box"
+    assert [f["id"] for f in studio.finished["p_revision"]["model"]["features"]] == ["box"]
+    assert len(machines.created) == len(dies) + 1 and not studio.turns  # the AI was not asked, or paid, again
+    assert sum(m["role"] == "tool" for m in studio.messages) == 1
+
+
+async def test_a_person_s_own_edit_survives_a_lost_machine(monkeypatch):
+    studio = Studio(monkeypatch, [], [])
+    studio.job.update(kind="evaluate", request={"operations": [add(BOX)]})
+    real_jobs(monkeypatch, studio, machines := Machines(monkeypatch, ["execute"]))
+    kinds = [await service.advance("j", "w"), await service.advance("j", "w")]
+    assert kinds[-1] == "done" and studio.finished["p_status"] == "done" and machines.runs == 2
+
+
+async def test_a_design_that_stops_every_machine_ends_with_a_clear_message(monkeypatch):
+    studio = Studio(monkeypatch, [], [])
+    studio.job.update(kind="evaluate", request={"operations": [add(BOX)]})
+    real_jobs(monkeypatch, studio, machines := Machines(monkeypatch, ["execute"] * 9))
+    for _ in range(9):
+        if await service.advance("j", "w") == "done":
+            break
+    assert studio.finished["p_status"] == "failed" and machines.runs == 3
+    assert "stopped 3 times" in studio.finished["p_result"]["message"] and "not changed" in studio.finished["p_result"]["message"]
+
+
+async def test_a_machine_near_the_end_of_its_life_is_replaced_before_it_dies(monkeypatch):
+    studio = Studio(monkeypatch, [], [])
+    real_jobs(monkeypatch, studio, machines := Machines(monkeypatch))
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(service, "now", lambda: clock[0])
+    job = {"id": "j", "project_id": "0a3456e4-8c0e-416e-ba30-3c26a323a303"}
+    for minutes, count in ((0, 1), (10, 1), (12, 1), (4, 2), (1, 2)):  # 26 minutes old: 4 more may not be enough
+        clock[0] += minutes * 60
+        await service.run_cad(job, {"action": "evaluate"})
+        assert len(machines.created) == count, minutes
+    assert all(len(name) < 64 for name in machines.created)
+
+
+async def test_a_long_job_on_a_private_server_gets_a_machine_that_lives_longer(monkeypatch):
+    studio = Studio(monkeypatch, [], [])
+    real_jobs(monkeypatch, studio, machines := Machines(monkeypatch, seconds=7200))
+    await service.run_cad({"id": "j", "project_id": "p"}, {"action": "simulate"})
+    assert machines.lifetimes[0] >= 7200 + 600
+
+
+async def test_a_private_server_really_runs_a_long_job(folder):
+    ex = FolderExecutor(str(folder))
+    await ex.create("box1", 9000)
+    await ex.stage("box1", {"studio.json": b"{}", "identity.json": b"{}"})
+    await ex.start_execution("box1", "studio", 7200)
+    assert json.loads((folder / "boxes/box1/request.json").read_text())["timeout"] == 7200
+    with pytest.raises(ExecutionFailure):
+        validate_command("studio", 301)  # the hosted limit stays
+
+
+async def test_a_worker_that_restarted_in_the_middle_counts_as_a_lost_machine(folder):
+    ex = FolderExecutor(str(folder))
+    await ex.create("box1")
+    await ex.stage("box1", {"studio.json": b"{}", "identity.json": b"{}"})
+    task = asyncio.create_task(ex.execute("box1", "studio", 30))
+    while not (folder / "boxes/box1/request.json").exists():
+        await asyncio.sleep(0.01)
+    (folder / "boxes/box1/request.json").unlink()  # taken, and then the worker stopped without an answer
+    with pytest.raises(SandboxExpired):
+        await task
+
+
+class Sharing(Machines):
+    """Machines with their own saved steps, and a design that needs several runs."""
+
+    def __init__(self, monkeypatch, total, each, dies=()):
+        super().__init__(monkeypatch, dies)
+        self.total, self.each, self.ready, self.shelf, self.asked, self.answer = total, each, {}, {}, [], None
+
+    async def stage(self, name, files):
+        await super().stage(name, files)
+        self.asked.append(json.loads(files["studio.json"]))
+        self.ready.setdefault(name, int(files.get("uploads/steps.zip", b"0")))
+
+    async def execute(self, name, operation, timeout, path=""):
+        await super().execute(name, operation, timeout, path)
+        before, self.ready[name] = self.ready[name], min(self.total, self.ready[name] + self.each)
+        done = self.ready[name] == self.total
+        self.answer = {**report(), "files": [{"name": "preview.glb"}]} if done else {"status": "unfinished", "done": self.ready[name], "total": self.total}
+        self.answer["steps"] = self.ready[name] > before
+        return {"exitCode": 0}
+
+    async def read(self, name, filename):
+        self.event(name, "read")
+        return str(self.ready[name]).encode() if filename == "steps.zip" else json.dumps(self.answer).encode()
+
+
+def sharing(monkeypatch, total, each, dies=()):
+    studio = Studio(monkeypatch, [], [])
+    studio.job.update(kind="evaluate", request={"operations": [add(BOX)]})
+    machines = Sharing(monkeypatch, total, each, dies)
+    real_jobs(monkeypatch, studio, machines)
+
+    async def storage(path, method="GET", content=None, **_): machines.shelf[path] = content
+    async def stored(path):
+        if "object/cad-private/" + path not in machines.shelf:
+            raise HTTPException(503, "missing")
+        return machines.shelf["object/cad-private/" + path]
+    monkeypatch.setattr(db, "storage", storage)
+    monkeypatch.setattr(db, "storage_bytes", stored)
+    return studio, machines
+
+
+async def test_a_long_rebuild_continues_from_the_finished_steps(monkeypatch):
+    studio, machines = sharing(monkeypatch, 200, 60)
+    states = [await service.advance("j", "w") for _ in range(4)]
+    assert states == ["next"] * 3 + ["done"] and studio.finished["p_status"] == "done"
+    assert studio.saved[1] == "Building the design: 120 of 200 steps are ready" and len(machines.created) == 1
+    assert machines.asked[0]["seconds"] == 240 and machines.asked[0]["share"] is True
+
+
+async def test_a_new_machine_starts_with_the_finished_steps(monkeypatch):
+    studio, machines = sharing(monkeypatch, 200, 150)
+    assert await service.advance("j", "w") == "next"
+    machines.alive.clear()
+    assert await service.advance("j", "w") == "done"
+    assert len(machines.created) == 2 and machines.runs == 2  # without the saved steps it would need three
+
+
+async def test_steps_that_cannot_be_kept_only_cost_time(monkeypatch):
+    studio, machines = sharing(monkeypatch, 100, 60)
+
+    async def broken(*args, **kwargs): raise ConnectionError("storage is down")
+    async def files(path, method="GET", content=None, **_):
+        if path.endswith("steps.zip"):
+            raise ConnectionError("storage is down")
+    monkeypatch.setattr(db, "storage", files)
+    monkeypatch.setattr(db, "storage_bytes", broken)
+    assert [await service.advance("j", "w") for _ in range(2)] == ["next", "done"] and studio.finished["p_status"] == "done"
+
+
+async def test_a_step_that_never_fits_ends_with_a_clear_message(monkeypatch):
+    studio, machines = sharing(monkeypatch, 200, 0)
+    machines.ready = {}
+    assert await service.advance("j", "w") == "done"
+    assert "needs too long" in studio.finished["p_result"]["message"] and "not changed" in studio.finished["p_result"]["message"]
+
+
+class Hosted(VercelExecutor):
+    """The hosted runner with its connection replaced."""
+
+    def __init__(self, after): self.after, self.key, self.asked = list(after), None, 0
+
+    def sdk_session(self, **_):
+        from contextlib import nullcontext
+        return nullcontext()
+
+    async def box(self, name):
+        if self.after and self.after[0] == "gone":
+            raise SandboxExpired("The build environment expired or stopped.")
+        return "box"
+
+    async def command(self, box, args, timeout=30):
+        if args[0] == "execute":
+            self.key = args[args.index("--request-key") + 1]
+            raise ConnectionError("dropped")
+        assert args == ["inspect", "--request-key", self.key]
+        if self.after.pop(0) == "finished":
+            return {"exitCode": 0, "requestKey": self.key}
+        raise RuntimeError("no receipt")
+
+    async def list_execution_processes(self, name):
+        await self.box(name)
+        return [{"processId": "1", "status": "running" if self.after[0] == "running" else "exited", "args": ["control.py", self.key]}]
+
+
+async def test_a_dropped_connection_is_not_a_lost_machine(monkeypatch):
+    from forma_api import execution
+    async def sleep(_): return None
+    monkeypatch.setattr(execution.asyncio, "sleep", sleep)
+    assert (await Hosted(["running", "running", "finished"]).execute("m", "studio", 60))["exitCode"] == 0
+    for end in (["running", "gone"], ["gone"], ["exited"]):
+        with pytest.raises(SandboxExpired):
+            await Hosted(end).execute("m", "studio", 60)
+
+
+async def test_machines_lost_at_200_random_moments_lose_nothing_and_save_nothing_twice(monkeypatch):
+    import random
+    chance = random.Random(4)
+    for _ in range(200):
+        turns = [[("edit_design", {"operations": [add({**BOX, "id": f"box{n}"})]})] for n in range(3)] + [[("finish", {"message": "Done"})]]
+        studio, finished = Studio(monkeypatch, turns, []), []
+        machines = Machines(monkeypatch, [chance.choice(["stage", "execute", "read", "file"]) for _ in range(2)])
+        real_jobs(monkeypatch, studio, machines)
+        calm, event = [chance.randint(0, 6)], machines.event
+
+        def sometimes(name, moment, calm=calm, event=event, machines=machines):
+            """The next loss waits a random time."""
+            if machines.dies and calm[0] <= 0:
+                machines.dies[0] = moment
+                calm[0] = chance.randint(0, 6)
+            elif machines.dies:
+                calm[0] -= 1
+                kept, machines.dies = machines.dies, []
+                event(name, moment)
+                machines.dies = kept
+                return
+            event(name, moment)
+        machines.event = sometimes
+        rpc = studio.rpc
+
+        async def counted(name, data, rpc=rpc, finished=finished):
+            finished += [data] if name == "finish_design_job" else []
+            return await rpc(name, data)
+        monkeypatch.setattr(db, "rpc", counted)
+        for _ in range(30):
+            if await service.advance("j", "w") == "done":
+                break
+        assert len(finished) == 1 and finished[0]["p_status"] == "done"
+        assert [f["id"] for f in finished[0]["p_revision"]["model"]["features"]] == ["box0", "box1", "box2"]
+        assert not studio.turns and len(machines.created) == 3 - len(machines.dies)

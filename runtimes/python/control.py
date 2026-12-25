@@ -175,7 +175,7 @@ def main():
     if args.request_key and not re.fullmatch(r"[a-f0-9]{64}", args.request_key):
         raise ValueError("Invalid operation request key")
     if args.action == "read":
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj)", args.path):
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj|zip)", args.path):
             raise ValueError("Invalid output filename")
         path = JOB / "output" / args.path
         info = path.lstat()

@@ -1549,6 +1549,11 @@ export interface components {
              * @default 5
              */
             trialMonthlyUsd: number;
+            /**
+             * Taskusd
+             * @default 3
+             */
+            taskUsd: number;
             /** Aiprices */
             aiPrices: {
                 [key: string]: components["schemas"]["AiPrice"];

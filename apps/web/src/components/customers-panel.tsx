@@ -62,12 +62,14 @@ export function CustomersPanel({ settings, model, onSettings }: { settings: AppS
           delete own[name];
           if (form.get('input') !== '') own[name] = { input: Number(form.get('input')), cached: Number(form.get('cached') || form.get('input')), output: Number(form.get('output')) };
         }
-        const next = { ...settings, signupsOpen: form.get('open') === 'on', trialMonthlyUsd: Number(form.get('trial')), aiPrices: own };
+        const next = { ...settings, signupsOpen: form.get('open') === 'on', trialMonthlyUsd: Number(form.get('trial')), taskUsd: Number(form.get('task')), aiPrices: own };
         void act(async () => { await post('admin/settings', next); onSettings(next); }, 'Saved.');
       }}>
         <h3>Sign-up</h3>
         <label className="toggle-row">Anyone can create an account with the free trial<input name="open" type="checkbox" defaultChecked={settings.signupsOpen ?? false} /></label>
         <label className="ws-field">AI money for all free trials together, $ a month<input name="trial" type="number" min={0} max={100000} step="any" required defaultValue={settings.trialMonthlyUsd ?? 5} /></label>
+        <label className="ws-field">AI money for one request in the design chat, $<input name="task" type="number" min={0.05} max={10000} step="any" required defaultValue={settings.taskUsd ?? 3} /></label>
+        <p className="muted-copy">At this amount the assistant stops, keeps the last version that works, and the person can continue with a new message. A limit of the plan can stop it earlier.</p>
         {name && <><h3>Price of {name}</h3>
           <p className="muted-copy">In dollars for one million tokens, from the price page of your AI provider. If you leave it empty, OpenRouter prices are read automatically, and for other services a high price is used so that a limit is never passed.</p>
           <div className="ws-grid">{(['input', 'cached', 'output'] as const).map((key) => <label key={key}>{{ input: 'Read', cached: 'Read from cache', output: 'Written' }[key]}<input name={key} type="number" min={0} step="any" defaultValue={price?.[key] ?? ''} /></label>)}</div></>}

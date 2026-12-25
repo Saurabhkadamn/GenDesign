@@ -9,6 +9,8 @@ import hashlib
 import logging
 import mimetypes
 import os
+from copy import deepcopy
+from time import time as now
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -16,9 +18,22 @@ from fastapi import HTTPException
 from .. import alerts, db
 from ..config import settings
 from ..execution import ExecutionFailure, SandboxExpired, executor
-from . import model as rules
+from . import model as rules, versions
 
 log = logging.getLogger("forma.studio")
+LIFETIME, TRIES = 1800, 3
+
+
+class MachineLost(ExecutionFailure):
+    """The build machine disappeared. Nothing was saved, so the same step can run again on a new one."""
+
+
+class Unfinished(ExecutionFailure):
+    """The time of one step was not enough. The finished part of the work is saved, and the next step continues from it."""
+
+    def __init__(self, done, total):
+        super().__init__("This design needs too long to build.")
+        self.done, self.total = done, total
 
 
 def cad_seconds() -> int:
@@ -28,6 +43,8 @@ def cad_seconds() -> int:
     except ValueError:
         wanted = 240
     return min(max(wanted, 60), 7200) if settings().executor == "local" else 240
+
+
 TYPES = {"glb": "model/gltf-binary", "json": "application/json", "step": "model/step", "stl": "model/stl", "3mf": "model/3mf"}
 VIEW_FILES, TEXT_FILES = ("preview.glb", "topology.json"), (".txt", ".md")
 _tasks: dict[str, asyncio.Task] = {}
@@ -86,25 +103,47 @@ async def run_cad(job, request, files=()):
             raise rules.EditError(f"The file '{stored}' is not part of this project.")
         staged["uploads/" + stored] = await db.storage_bytes(file_path(project_id, stored))
     scope = hashlib.sha256(f"forma-studio:{project_id}".encode()).hexdigest()[:32]
-    staged["studio.json"] = to_json({**request, "cacheScope": scope})
+    # A machine in the cloud is empty at first, so finished work travels in one file. A private server keeps it on its own disk.
+    share = settings().executor != "local" and "model" in request
+    staged["studio.json"] = to_json({**request, "cacheScope": scope, "seconds": cad_seconds(), "share": share})
     staged["identity.json"] = to_json({"runtime": settings().runtime_version})
     # The name carries the engine version, so a machine started before an update is never used after it.
     engine = hashlib.sha256(settings().runtime_version.encode()).hexdigest()[:8]
     prefix = f"forma-studio-{project_id.replace('-', '')[:20]}-{engine}-"
-    name = design["sandbox"] if (design["sandbox"] or "").startswith(prefix) else None
-    for attempt in (1, 2):
-        if not name:
-            name = prefix + uuid4().hex[:8]
-            await ex.create(name)
-            await db.update("designs", {"sandbox": name}, project_id=project_id)
+    name, seconds = design["sandbox"], cad_seconds()
+    # A private server may let a job wait up to 600 seconds behind others.
+    life = LIFETIME if seconds <= 300 else LIFETIME + seconds + 600
+    if not (name or "").startswith(prefix) or not young(name[len(prefix):], life - seconds - 120):
+        name = None
+
+    async def on_machine(work):
+        """Everything the cloud raises that is not our own explained failure means the machine cannot be used."""
+        try:
+            return await work
+        except SandboxExpired as exc:
+            reason = exc
+        except ExecutionFailure:
+            raise
+        except Exception as exc:
+            reason = exc
+        log.warning("studio_machine_lost", extra={"job": job["id"], "reason": type(reason).__name__})
+        await db.update("designs", {"sandbox": None}, project_id=project_id)
+        raise MachineLost("The build machine stopped.") from reason
+    if name:
         try:
             await ex.stage(name, staged)
-            receipt = await ex.execute(name, "studio", cad_seconds())
-            break
-        except SandboxExpired:
-            name = None
-            if attempt == 2:
+        except Exception as exc:
+            if isinstance(exc, ExecutionFailure) and not isinstance(exc, SandboxExpired):
                 raise
+            name = None  # it ended while nobody worked; that is normal
+    if not name:
+        name = f"{prefix}{int(now()):08x}{uuid4().hex[:4]}"
+        await on_machine(ex.create(name, life))
+        await db.update("designs", {"sandbox": name}, project_id=project_id)
+        if share and (steps := await saved_steps(project_id)):
+            staged["uploads/steps.zip"] = steps
+        await on_machine(ex.stage(name, staged))
+    receipt = await on_machine(ex.execute(name, "studio", seconds))
     if receipt["exitCode"]:
         # The process is gone, so say which feature was being built when it stopped.
         lines = [x for x in receipt.get("diagnostic", "").splitlines() if x.startswith("Forma feature: ")]
@@ -116,8 +155,42 @@ async def run_cad(job, request, files=()):
     import json
 
     async def read(filename):
-        return await ex.read(name, filename)
-    return json.loads(await read("studio-result.json")), read
+        return await on_machine(ex.read(name, filename))
+    result = json.loads(await read("studio-result.json"))
+    if share and result.get("steps"):
+        await save_steps(project_id, await read("steps.zip"))
+    if result["status"] == "unfinished":
+        raise Unfinished(result["done"], result["total"])
+    return result, read
+
+
+def steps_path(project_id):
+    return f"studio/{project_id}/steps.zip"
+
+
+async def saved_steps(project_id):
+    """Finished work of this project, or None. Without it the next machine builds everything again."""
+    try:
+        return await db.storage_bytes(steps_path(project_id))
+    except Exception as exc:
+        if not isinstance(exc, HTTPException):
+            log.warning("studio_steps_not_read", extra={"reason": type(exc).__name__})
+        return None
+
+
+async def save_steps(project_id, data):
+    try:
+        await db.storage("object/cad-private/" + db.object_path(steps_path(project_id)), "POST", content=data, content_type="application/octet-stream")
+    except Exception as exc:  # it only makes the next machine slower
+        log.warning("studio_steps_not_saved", extra={"reason": type(exc).__name__})
+
+
+def young(mark, longest):
+    """The name of a machine ends with the second it was made. An unknown or old mark means: take a new one."""
+    try:
+        return len(mark) == 12 and 0 <= now() - int(mark[:8], 16) <= longest
+    except ValueError:
+        return False
 
 
 def to_json(value):
@@ -125,14 +198,55 @@ def to_json(value):
     return json.dumps(value, allow_nan=False).encode()
 
 
+def folder(job):
+    """A chat makes many versions, so every step has its own folder. A later step must never change the files of an earlier one."""
+    step = job.get("state", {}).get("steps")
+    return f"studio/{job['project_id']}/{job['id']}" + (f"/{step}" if step else "")
+
+
 async def keep(job, result, read):
     """Copy result files to private storage. Returns {name: path}."""
     async def one(item):
-        path = f"studio/{job['project_id']}/{job['id']}/{item['name']}"
+        path = f"{folder(job)}/{item['name']}"
         kind = TYPES.get(item["name"].rsplit(".", 1)[-1]) or mimetypes.guess_type(item["name"])[0] or "application/octet-stream"
         await db.storage("object/cad-private/" + db.object_path(path), "POST", content=await read(item["name"]), content_type=kind)
         return item["name"], path
-    return dict(await asyncio.gather(*(one(i) for i in result.get("files", []))))
+    kept = dict(await asyncio.gather(*(one(i) for i in result.get("files", []))))
+    return made(job, kept)
+
+
+def made(job, files):
+    """Remember every file of a chat, so that those that no saved version uses are deleted at its end."""
+    if job["kind"] == "chat":
+        known = job["state"].setdefault("made", [])
+        known += [path for path in files.values() if path not in known]
+    return files
+
+
+async def keep_point(job, version) -> bool:
+    """Keep a whole version of this chat, so that it can come back. A failure only means that it cannot."""
+    try:
+        path = f"{folder(job)}/version.json"
+        await db.storage("object/cad-private/" + db.object_path(path), "POST", content=to_json(version), content_type="application/json")
+    except Exception as exc:
+        log.warning("studio_version_not_kept", extra={"job": job["id"], "reason": type(exc).__name__})
+        return False
+    made(job, {"version.json": path})
+    return True
+
+
+async def point(job, step):
+    import json
+    return json.loads(await db.storage_bytes(f"studio/{job['project_id']}/{job['id']}/{int(step)}/version.json"))
+
+
+async def forget(job, paths):
+    """Delete files of a chat that nothing uses any more."""
+    try:
+        for start in range(0, len(paths), 1000):
+            await db.storage("object/cad-private", "DELETE", body={"prefixes": paths[start:start + 1000]})
+    except Exception as exc:
+        log.warning("studio_files_not_deleted", extra={"job": job["id"], "reason": type(exc).__name__})
 
 
 def report_of(result):
@@ -193,6 +307,7 @@ async def advance(job_id, worker):
     if not await db.rpc("claim_design_job", {"p_job": job_id, "p_worker": worker, "p_environment": settings().environment}):
         return "done"
     job = await db.one("design_jobs", {"id": f"eq.{job_id}"})
+    before = deepcopy(job["state"])
     try:
         if job["kind"] == "chat":
             from .agent import step
@@ -201,6 +316,23 @@ async def advance(job_id, worker):
             outcome = await STEPS[job["kind"]](job)
     except rules.EditError as exc:
         outcome = failed(str(exc))
+    except MachineLost as exc:
+        # Go back to the start of this step. It runs again as a new step, so it gets its full time.
+        lost = before.get("lost", 0) + 1
+        if lost < TRIES:
+            before.pop("built", None)  # the new machine may have to start earlier
+            outcome = {"state": {**before, "lost": lost}, "progress": "The build computer stopped. Starting again on a new one", "wait": 5 * (lost - 1)}
+        else:
+            job["state"] = before
+            await alerts.report(f"design job: {job['kind']}", type(exc.__cause__).__name__)
+            outcome = stopped(job, f"The build computer stopped {TRIES} times during this step. The design may need too much memory, "
+                                   "or the build service has a problem.")
+    except Unfinished as exc:
+        if exc.done > before.get("built", 0):
+            outcome = {"state": {**before, "built": exc.done}, "progress": f"Building the design: {exc.done} of {exc.total} steps are ready"}
+        else:
+            job["state"] = before
+            outcome = stopped(job, f"This design needs too long to build: it does not get past step {exc.done} of {exc.total}.")
     except ExecutionFailure as exc:
         outcome = failed(str(exc))
     except Exception as exc:
@@ -213,6 +345,9 @@ async def advance(job_id, worker):
             log.exception("studio_job_failed")
             await alerts.report(f"design job: {job['kind']}", type(exc).__name__)
             outcome = stopped(job, "The job stopped because of an internal error.")
+    else:
+        for mark in ("lost", "built"):
+            (outcome.get("state") or {}).pop(mark, None)
     if outcome.get("state") is not None:
         saved = await db.rpc("save_design_job", {"p_job": job_id, "p_worker": worker, "p_state": outcome["state"],
                                                  "p_progress": outcome.get("progress")})
@@ -221,12 +356,36 @@ async def advance(job_id, worker):
     return "done"
 
 
+async def whole(job, item):
+    """A version to save. The state of a chat names most of them only by their step; the rest is in private storage."""
+    if "point" not in item:
+        return item
+    item = dict(item)
+    try:
+        return {**await point(job, item.pop("point")), **item}
+    except Exception as exc:
+        log.warning("studio_version_not_read", extra={"job": job["id"], "reason": type(exc).__name__})
+        return None
+
+
 async def finish(job, worker, outcome):
+    revision = outcome.get("revision")
+    if revision and "point" in revision:
+        revision = await whole(job, revision) or {"drafts": revision["drafts"]}
+    if revision and "drafts" in revision:
+        drafts = [await whole(job, item) for item in revision["drafts"]]
+        revision = {**revision, "drafts": [item for item in drafts if item]}
+        if not revision["drafts"] and "model" not in revision:
+            revision = None
     reply = outcome.get("reply")
     if job["kind"] == "chat" and outcome["status"] == "failed":
         reply = outcome["result"]["message"]
-    await db.rpc("finish_design_job", {"p_job": job["id"], "p_worker": worker, "p_status": outcome["status"],
-                                       "p_result": outcome["result"], "p_revision": outcome.get("revision"), "p_reply": reply})
+    saved = await db.rpc("finish_design_job", {"p_job": job["id"], "p_worker": worker, "p_status": outcome["status"],
+                                               "p_result": outcome["result"], "p_revision": revision, "p_reply": reply})
+    if saved is not None and job["kind"] == "chat":
+        used = {path for item in ([revision, *revision.get("drafts", [])] if revision else []) for path in (item.get("files") or {}).values()}
+        await forget(job, [path for path in [*job["state"].get("made", []), *job["state"].get("trash", [])] if path not in used])
+    return saved is not None
 
 
 def stopped(job, reason):
@@ -269,7 +428,8 @@ async def change(job, save):
     outcome = {"status": "done", "result": {"changes": result.get("changes"), "report": report_of(result), "files": files}}
     if save:
         outcome["revision"] = {"author": "user", "message": request.get("message") or "Edited the design", "model": after,
-                               "report": report_of(result), "changes": result.get("changes"), "files": files}
+                               "report": report_of(result), "changes": result.get("changes"), "files": files,
+                               "verdict": versions.verdict(base["report"] and versions.facts(base["report"]), versions.facts(result))}
         outcome["result"] = {"changes": result.get("changes")}
     return outcome
 

@@ -5024,6 +5024,13 @@
             "title": "Trialmonthlyusd",
             "type": "number"
           },
+          "taskUsd": {
+            "default": 3,
+            "maximum": 10000,
+            "minimum": 0.05,
+            "title": "Taskusd",
+            "type": "number"
+          },
           "aiPrices": {
             "additionalProperties": {
               "$ref": "#/components/schemas/AiPrice"
@@ -5040,6 +5047,7 @@
           "limits",
           "signupsOpen",
           "trialMonthlyUsd",
+          "taskUsd",
           "aiPrices"
         ],
         "title": "AppSettings",

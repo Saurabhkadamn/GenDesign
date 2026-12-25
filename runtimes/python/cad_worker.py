@@ -18,7 +18,7 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
-OUTPUT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj)")
+OUTPUT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\.(step|glb|json|csv|svg|pdf|dxf|igs|brep|stl|3mf|obj|zip)")
 LIMIT = 40 * 1024 * 1024
 
 
@@ -147,7 +147,7 @@ def recover(root):
     for path in (root / "boxes").glob("*/running.json"):
         request = load(path)
         write(path.with_name("receipt.json"), {
-            "identity": {}, "exitCode": 1, "timedOut": False, "clean": True, "elapsedMs": 0, "processId": request["id"],
+            "identity": {}, "exitCode": 1, "timedOut": False, "clean": True, "elapsedMs": 0, "processId": request["id"], "lost": True,
             "requestKey": request["requestKey"], "diagnostic": "The CAD worker restarted during this job. Run it again."})
         remove(path)
 

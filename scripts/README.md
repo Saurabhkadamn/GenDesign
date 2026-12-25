@@ -7,6 +7,8 @@
 | `local/stack.mjs` | The small local database, sign-in and file storage used by `start.mjs` and the tests |
 | `local/smoke.mjs` | Checks the whole Studio against a running local app |
 | `local/try-model.mjs` | Asks the connected AI model for real designs and reports time, failed rules and cost |
+| `local/try-model.mjs --set=hard` | The same with five hard published problems from five industries (`fixtures/hard-tests.json`), each with one hard change |
+| `local/hard_checks.py` | Judges those designs with its own formulas, never with the numbers of the app |
 | `release/qualify_runtime_snapshot.py` | Builds and tests the hosted CAD engine image (`npm run runtime:snapshot`) |
 | `release/select_production_model.py` | Tests and activates an AI model on a deployment |
 | `release/verify_application_release.py`, `verify_drawing_release.py` | Check a hosted release from start to end |
