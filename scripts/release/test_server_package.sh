@@ -1,11 +1,17 @@
 #!/bin/bash
 # Tests the server package as a customer gets it: real containers, a real Supabase, and the whole-app check.
-# It needs Linux with Docker, Node (after npm ci) and the images tagged "test". GitHub runs it for every release:
+# It needs Linux with Docker, Node or NODE_IMAGE (after npm ci) and the images tagged "test". GitHub runs it for every release:
 #   SHAPEVIO_IMAGES=... SHAPEVIO_VERSION=test bash scripts/release/test_server_package.sh
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
-supabase="$root/node_modules/.bin/supabase"
+supabase="$root/node_modules/@supabase/cli-linux-x64/bin/supabase" # the program itself, so that it needs no Node
+if [ -n "${NODE_IMAGE:-}" ]; then # a server without Node uses it in a container
+  node() {
+    docker run --rm --network host -v "$root:$root:ro" -v "$work:$work:ro" -w "$root" -e FORMA_ACCOUNT -e FORMA_MODEL_HOST \
+      -e FORMA_API_ORIGIN -e FORMA_ORIGIN "$NODE_IMAGE" node "$@"
+  }
+fi
 part() { echo; echo "=== $*"; }
 never() { if grep "$@"; then echo "This must not happen: $1"; exit 1; fi; } # "! grep" would not stop the script
 

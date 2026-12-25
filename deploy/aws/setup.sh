@@ -1,16 +1,14 @@
 #!/bin/bash
 # Installs Shapevio on a new Ubuntu 24.04 server, with the database on Supabase online. Run it on the server:
 #   sudo bash /opt/shapevio/deploy/aws/setup.sh
+# After build.sh, add --built-here to use the images made on this server.
 # It asks for the database settings and keeps them only in .env on this server. It is safe to run again.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Start it with sudo."; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../onprem"
 
-if ! docker compose version >/dev/null 2>&1; then
-  apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io docker-compose-v2
-fi
+bash "$here/docker.sh"
 
 if [ ! -s .env ]; then
   echo "The next answers are in your Supabase project, under Project settings, API keys and Database."
@@ -29,7 +27,11 @@ if [ ! -s .env ]; then
   unset secret_key password database
 fi
 
-docker compose pull
+if [ "${1:-}" = --built-here ]; then
+  docker compose --profile https pull https # our own images come from build.sh
+else
+  docker compose pull
+fi
 docker compose up -d # waits for the database steps, the geometry engine and the API
 
 cat > /etc/systemd/system/shapevio-switch-off.service <<UNIT
@@ -49,6 +51,7 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
+shutdown -c 2>/dev/null || true # the time limit of build.sh
 systemctl enable --now shapevio-switch-off.timer
 
 echo

@@ -3,7 +3,7 @@
 One server runs the website, the API, the geometry engine and all jobs. The database, sign-in and files stay in Supabase online.
 Vercel is not needed.
 
-> **Status:** written, not yet run on AWS. GitHub builds and tests the same containers (`.github/workflows/server-package.yml`).
+> **Status:** written, not yet run on AWS. The images are not published yet, so use step 3 with *build on this server*.
 
 ## What it costs
 
@@ -48,10 +48,25 @@ In Supabase, under Authentication, URL configuration, add the address of the new
 
 Select the server, press **Connect**, EC2 Instance Connect, and run:
 
-    sudo git clone --depth 1 https://github.com/Saurabhkadamn/GenDesign.git /opt/shapevio
+    sudo git clone --depth 1 --branch server-package/aws https://github.com/Saurabhkadamn/GenDesign.git /opt/shapevio
+
+(Leave out `--branch server-package/aws` when this is part of the main branch.)
+
+**Build on this server.** Needed as long as there are no ready images:
+
+    sudo bash /opt/shapevio/deploy/aws/build.sh
+
+It installs Docker, builds the images, runs the engine tests, and then starts the whole product with a temporary database and
+checks it. You can close the browser meanwhile, and look again with `sudo journalctl -fu shapevio-build`. It ends with **READY** or
+**NOT READY**. The server switches off three hours after the start, whatever happens; setup.sh cancels that. After READY:
+
+    sudo bash /opt/shapevio/deploy/aws/setup.sh --built-here
+
+**With ready images** from GitHub, skip the build:
+
     sudo bash /opt/shapevio/deploy/aws/setup.sh
 
-It installs Docker, asks for the Supabase values, downloads the tested images and starts everything. Secrets stay in
+setup.sh asks for the Supabase values, and starts everything. Secrets stay in
 `/opt/shapevio/deploy/onprem/.env` on the server. It ends with the address of the site, for example `https://1-2-3-4.sslip.io`.
 That free name works without buying a domain. HTTPS certificates are made and renewed by themselves.
 
@@ -59,7 +74,7 @@ For a new Supabase project, create the administrator, then sign in and connect t
 
     cd /opt/shapevio/deploy/onprem && sudo docker compose exec api python create_admin.py
 
-For an existing project, put its old `MODEL_ENCRYPTION_KEY` in `.env` first. Without it the saved AI keys cannot be read, and you
+For an existing project, put its old `MODEL_ENCRYPTION_KEY` in `.env` and run setup.sh again. Without it the saved AI keys cannot be read, and you
 must enter them again.
 
 ## Every day
@@ -69,7 +84,8 @@ must enter them again.
   `.env`, or set it to `0` to keep the server on. Or press *Stop* in the console.
 - **A job that runs while the server stops** continues from its last saved step after the next start.
 - **Daily copy of the database:** made once a day, soon after the server is on.
-- **Update:** `cd /opt/shapevio && sudo git pull && sudo bash deploy/aws/setup.sh`
+- **Update:** `cd /opt/shapevio && sudo git pull && sudo bash deploy/aws/setup.sh`. When you build on this server, run build.sh before it and add
+  `--built-here`. On an installed server, build.sh tests the engine but leaves out the test of the whole package.
 - **Your own domain:** point it to the fixed address, then change `SITE_ADDRESS` and `FORMA_ALLOWED_ORIGINS` in `.env` and run setup.sh again.
 - **What happened:** `sudo docker compose logs --tail 100 api cad-worker` and `journalctl -u shapevio-switch-off`
 
