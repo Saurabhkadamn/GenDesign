@@ -20,17 +20,20 @@ With $70, a server that is on for about 2.5 hours a day lasts about 6 months. Th
 The AWS free plan never sends a bill, but AWS closes the account when the credit or the 6 months end. It is for trying things out.
 **Change to the paid plan before the first paying customer.**
 
-## 1. Prepare Supabase
+## 1. Have the Supabase values ready
 
-For tests, use a separate Supabase project, so that no real design can be damaged. You need from it:
+setup.sh asks for five values: the project address, the publishable key, the secret key, the database address of the pooler with its
+password, and the old `MODEL_ENCRYPTION_KEY`.
 
-- the project address, the publishable key and the secret key (Project settings, API keys)
-- the **session pooler** address (Connect; it ends with `:5432/postgres`) and the database password
+- **Same database as before:** copy them from the settings of the old installation (Vercel, Settings, Environment Variables). The
+  installer reads the list of finished database steps that Supabase keeps, and adds only what is missing. Projects, files, people and
+  saved AI keys stay.
+  Vercel hides a value of the type *Secret*. If that is the database address, take it from Supabase (Connect, Session pooler) with
+  the database password. A forgotten password can only be reset there, and then the old installation needs the new one too.
+- **New database:** take the first four from Supabase, and press Enter for the last one. All tables are made by themselves.
 
-A new project gets all its tables by itself. For a project that already has the tables, the installer reads the list Supabase keeps
-and adds only what is missing.
-
-In Supabase, under Authentication, URL configuration, add the address of the new site.
+In Supabase, under Authentication, URL configuration, add the address of the new site. The tests of build.sh never use this
+database: they make a temporary one on the server and delete it.
 
 ## 2. Start the server in the AWS console
 
@@ -74,9 +77,6 @@ For a new Supabase project, create the administrator, then sign in and connect t
 
     cd /opt/shapevio/deploy/onprem && sudo docker compose exec api python create_admin.py
 
-For an existing project, put its old `MODEL_ENCRYPTION_KEY` in `.env` and run setup.sh again. Without it the saved AI keys cannot be read, and you
-must enter them again.
-
 ## Every day
 
 - **On:** EC2, select the server, Instance state, *Start*. The site is back at the same address.
@@ -93,7 +93,6 @@ A free Supabase project pauses after a week without use. Open it in Supabase and
 
 ## Moving from Vercel
 
-1. Install here with a separate Supabase project, and test everything.
-2. Run setup.sh again with the real project (move `.env` away first), and with the old `MODEL_ENCRYPTION_KEY`.
-3. Do not start designs on Vercel any more, then remove the Vercel project. Both can read the same database for a short time: every job
-   belongs to the place where it was started.
+1. Install here with the same database, and test in new projects. Work on one project in only one of the two places at a time.
+2. Do not start designs on Vercel any more, then remove the Vercel project. Every job belongs to the place where it was started, so
+   the two do not take each other's jobs.

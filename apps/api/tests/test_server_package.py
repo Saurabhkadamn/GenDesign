@@ -17,7 +17,7 @@ from forma_api.services import local_scheduler
 
 DEPLOY = Path(__file__).parents[3] / "deploy"
 ANSWERS = {"URL": "https://abc.supabase.co", "PUBLIC_KEY": "sb_publishable_x", "SECRET_KEY": "sb_secret_x", "SITE": "1-2-3-4.sslip.io",
-           "DATABASE": "postgresql://postgres.abc:[YOUR-PASSWORD]@aws-1-ap-south-1.pooler.supabase.com:5432/postgres", "PASSWORD": "p@ss/w#rd$1"}
+           "DATABASE": "postgresql://postgres.abc:[YOUR-PASSWORD]@aws-1-ap-south-1.pooler.supabase.com:5432/postgres", "PASSWORD": "p@ss/w#rd$1", "OLD_KEY": ""}
 
 
 def on_server(monkeypatch, folder, executor="local"):
@@ -110,10 +110,21 @@ def test_the_installer_writes_safe_settings():
     assert values["MODEL_ENCRYPTION_KEY"] != made.settings(ANSWERS, 8)["MODEL_ENCRYPTION_KEY"]
 
 
+def test_the_values_of_an_existing_installation_can_be_copied():
+    from psycopg.conninfo import conninfo_to_dict
+    made, key = installer(), "A" * 43 + "="
+    old = {**ANSWERS, "PASSWORD": "", "OLD_KEY": key,
+           "DATABASE": "postgresql://postgres.abc:p%40ss%2Fw@aws-1-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require"}
+    assert made.problem(old) is None
+    values = made.settings(old, 8)
+    database = conninfo_to_dict(values["SUPABASE_DATABASE_URL"])
+    assert (database["password"], database["port"]) == ("p@ss/w", "5432") and values["MODEL_ENCRYPTION_KEY"] == key
+
+
 @pytest.mark.parametrize("change, said", [
     ({"URL": "abc"}, "project address"), ({"SECRET_KEY": ""}, "Both keys"), ({"SITE": "https://x.com"}, "without https"), ({"SITE": ".sslip.io"}, "must be a name"),
-    ({"DATABASE": "postgresql://postgres.abc:x@aws-1-ap-south-1.pooler.supabase.com:6543/postgres"}, "session pooler"),
-    ({"DATABASE": "postgresql://postgres:x@db.abc.supabase.co:5432/postgres"}, "session pooler"), ({"DATABASE": "hello"}, "postgresql://")])
+    ({"PASSWORD": ""}, "password is missing"), ({"OLD_KEY": "short"}, "44 characters"), ({"OLD_KEY": "YWJj"}, "44 characters"),
+    ({"DATABASE": "postgresql://postgres:x@db.abc.supabase.co:5432/postgres"}, "pooler"), ({"DATABASE": "hello"}, "postgresql://")])
 def test_the_installer_explains_a_wrong_answer(change, said):
     assert said in installer().problem({**ANSWERS, **change})
 

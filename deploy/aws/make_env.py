@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 def problem(answers):
@@ -17,21 +17,32 @@ def problem(answers):
     database = urlsplit(answers["DATABASE"].replace("[YOUR-PASSWORD]", "x"))
     if database.scheme not in ("postgres", "postgresql") or not database.hostname or not database.username:
         return "The database address must start with postgresql://"
-    if not (database.hostname.endswith(".pooler.supabase.com") and database.port == 5432):
-        return "Choose the address of the session pooler. It ends with .pooler.supabase.com:5432/postgres"
+    if not (database.hostname.endswith(".pooler.supabase.com") and database.port in (5432, 6543)):
+        return "Choose the address of the pooler. It ends with .pooler.supabase.com:5432/postgres"
+    if not answers["PASSWORD"] and (not database.password or "[YOUR-PASSWORD]" in answers["DATABASE"]):
+        return "The database password is missing."
+    if answers["OLD_KEY"]:
+        try:
+            right = len(base64.b64decode(answers["OLD_KEY"], validate=True)) == 32
+        except ValueError:
+            right = False
+        if not right:
+            return "The MODEL_ENCRYPTION_KEY is not complete. It has 44 characters."
     return None
 
 
 def settings(answers, memory_gb):
     at = urlsplit(answers["DATABASE"].replace("[YOUR-PASSWORD]", "x"))
-    database = f"postgresql://{at.username}:{quote(answers['PASSWORD'], safe='')}@{at.hostname}:{at.port}{at.path or '/postgres'}"
+    password = quote(answers["PASSWORD"] or unquote(at.password), safe="")
+    # Port 5432 is the session pooler. The other port of the same address cannot keep the steps of running chats.
+    database = f"postgresql://{at.username}:{password}@{at.hostname}:5432{at.path or '/postgres'}"
     return {
         "SUPABASE_URL": answers["URL"], "SUPABASE_PUBLISHABLE_KEY": answers["PUBLIC_KEY"], "SUPABASE_SECRET_KEY": answers["SECRET_KEY"],
         "SUPABASE_DATABASE_URL": database, "FORMA_DATABASE_TLS": "require",
         "SUPABASE_ON_THIS_SERVER": "false", "SUPABASE_NETWORK": "forma_outside",
         "COMPOSE_PROFILES": "https", "SITE_ADDRESS": answers["SITE"],
         "FORMA_ENVIRONMENT": "aws", "FORMA_ALLOWED_ORIGINS": f"https://{answers['SITE']}", "FORMA_SECURE_COOKIES": "true",
-        "MODEL_ENCRYPTION_KEY": base64.b64encode(os.urandom(32)).decode(),
+        "MODEL_ENCRYPTION_KEY": answers["OLD_KEY"] or base64.b64encode(os.urandom(32)).decode(),
         "FORMA_PUBLIC_SITE": "true", "FORMA_LEGAL_NAME": "", "FORMA_LEGAL_PLACE": "", "FORMA_SUPPORT_EMAIL": "",
         # The website and the API need about 2 GB. The rest is for geometry and simulation.
         "CAD_MEMORY": f"{max(2, memory_gb - 2)}g", "FORMA_CAD_SECONDS": "600",
@@ -40,7 +51,7 @@ def settings(answers, memory_gb):
 
 
 def main():
-    answers = {name: os.environ.get(name, "").strip() for name in ("URL", "PUBLIC_KEY", "SECRET_KEY", "DATABASE", "PASSWORD", "SITE")}
+    answers = {name: os.environ.get(name, "").strip() for name in ("URL", "PUBLIC_KEY", "SECRET_KEY", "DATABASE", "PASSWORD", "OLD_KEY", "SITE")}
     answers["URL"] = answers["URL"].rstrip("/")
     if wrong := problem(answers):
         sys.exit(wrong + " Nothing was saved. Start again.")

@@ -23,6 +23,8 @@ def migrate(folder):
             for name in sorted(done):
                 connection.execute("insert into public.forma_migrations(name) values(%s)", (name,))
             connection.commit()
+        if not done and connection.execute("select to_regclass('public.projects')").fetchone()[0]:
+            raise SystemExit("This database already has designs but no list of finished steps. Nothing was changed.")
         for path in sorted(folder.glob("*.sql")):
             if path.name in done:
                 continue
