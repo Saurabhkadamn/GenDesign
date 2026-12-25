@@ -13,18 +13,26 @@ bash "$here/docker.sh"
 if [ ! -s .env ]; then
   echo "For a database you already use, copy the values from where Shapevio runs now, so that saved AI keys keep working."
   echo "For a new one they are in Supabase, under Project settings, API keys and Database."
-  read -rp "Project address (https://....supabase.co): " url
+  # Whoever prepares the server can write known answers that are not secret (url=, site=, finished_database=yes) in this file.
+  url= site= finished_database=
+  if [ -f "$here/answers" ]; then . "$here/answers"; fi
+  if [ -n "$url" ]; then echo "Project address: $url"; else read -rp "Project address (https://....supabase.co): " url; fi
   read -rp "Publishable key: " public_key
   read -rsp "Secret key (it stays invisible): " secret_key; echo
-  read -rsp "Database address, postgresql://... Press Enter if the database already has all its tables: " database; echo
+  database=
+  if [ "$finished_database" != yes ]; then
+    read -rsp "Database address, postgresql://... Press Enter if the database already has all its tables: " database; echo
+  fi
   password=
   if [ -n "$database" ]; then read -rsp "Database password, or Enter when it is already in the address: " password; echo; fi
   read -rsp "MODEL_ENCRYPTION_KEY of the old installation, or Enter for a new database: " old_key; echo
-  # A private address for this server, read from AWS. With your own domain, change SITE_ADDRESS in .env later.
-  token=$(curl -sf -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)
-  ip=$(curl -sf -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
-  read -rp "Address of the site [${ip//./-}.sslip.io]: " site
-  site=${site:-${ip//./-}.sslip.io}
+  if [ -z "$site" ]; then
+    # A private address for this server, read from AWS. With your own domain, change SITE_ADDRESS in .env later.
+    token=$(curl -sf -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)
+    ip=$(curl -sf -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
+    read -rp "Address of the site [${ip//./-}.sslip.io]: " site
+    site=${site:-${ip//./-}.sslip.io}
+  fi
   URL="$url" PUBLIC_KEY="$public_key" SECRET_KEY="$secret_key" DATABASE="$database" PASSWORD="$password" OLD_KEY="$old_key" SITE="$site" \
     python3 "$here/make_env.py"
   unset secret_key password database old_key
